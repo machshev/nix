@@ -31,6 +31,7 @@
         streaming = true;
         languages = ["en" "he"];
       };
+      home-manager.users.jamesm.machshev.calibre.enable = true;
     }
   ];
 
@@ -138,7 +139,6 @@
       pam_u2f
       yubikey-manager
       age-plugin-yubikey
-      calibre
     ])
     ++ (with pkgs-unstable; [
       sops
