@@ -19,11 +19,25 @@
     unpackPhase = "unzip $src";
     installPhase = "install -Dm644 DeDRM_plugin.zip $out/DeDRM_plugin.zip";
   };
+
+  # 2207:0011 is Rockchip's generic MTP ID, which Calibre assumes is a
+  # Supernote and so keeps its driveinfo/metadata files under Document/.
+  # The Veidoo reader shares that ID but refuses folder creation at the SD
+  # card root, so drop the rule and let Calibre write those files at the
+  # storage root like any other Android device.
+  calibre = pkgs.calibre.overrideAttrs (old: {
+    postPatch =
+      (old.postPatch or "")
+      + ''
+        substituteInPlace src/calibre/devices/mtp/defaults.py \
+          --replace-fail "({'vendor': 0x2207, 'product': 0x0011}, supernote_settings)," ""
+      '';
+  });
 in {
   options.machshev.calibre.enable = lib.mkEnableOption "Calibre with the DeDRM plugin";
 
   config = lib.mkIf cfg.enable {
-    home.packages = [pkgs.calibre];
+    home.packages = [calibre];
 
     # Calibre keeps its plugin registry in a mutable JSON file, and DeDRM
     # stores its keys next to the plugin, so register the plugin rather than
@@ -31,7 +45,7 @@ in {
     home.activation.calibreDedrm = lib.hm.dag.entryAfter ["writeBoundary"] ''
       stamp="${config.xdg.configHome}/calibre/plugins/.dedrm-nix-source"
       if [ "$(cat "$stamp" 2>/dev/null)" != "${dedrm}" ]; then
-        run ${pkgs.calibre}/bin/calibre-customize -a ${dedrm}/DeDRM_plugin.zip
+        run ${calibre}/bin/calibre-customize -a ${dedrm}/DeDRM_plugin.zip
         run mkdir -p "$(dirname "$stamp")"
         run sh -c 'echo "$1" > "$2"' _ "${dedrm}" "$stamp"
       fi
