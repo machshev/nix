@@ -13,7 +13,6 @@
     ./task.nix
     ./luanti.nix
     ./minecraft.nix
-    # ./pumpkin.nix
   ];
 
   sops = {
