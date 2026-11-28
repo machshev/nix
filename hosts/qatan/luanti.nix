@@ -33,11 +33,24 @@
 
   # Draconis (dragons) and its mob API, Creatura. Pinned to the ContentDB
   # release commits.
-  creatura = pkgs.fetchFromGitHub {
-    owner = "ElCeejo";
-    repo = "creatura";
-    rev = "4eb507cf2433f0787691f560842deea79a1666f4"; # 0.2.10
-    hash = "sha256-JRnVfZaupzPUB3DQOtCyYZ2O6e/0WGi61/XVdkUbGqw=";
+  # Creatura hardcodes mapgen_spawning = false, and the ABM that turns a
+  # creatura:spawn_node into its mob sits inside that disabled block. Draconis
+  # nests mark their dragon with such a node, so without the ABM nests stay
+  # empty forever. Close the block before the ABM so it always registers.
+  creatura = pkgs.applyPatches {
+    name = "creatura";
+    src = pkgs.fetchFromGitHub {
+      owner = "ElCeejo";
+      repo = "creatura";
+      rev = "4eb507cf2433f0787691f560842deea79a1666f4"; # 0.2.10
+      hash = "sha256-JRnVfZaupzPUB3DQOtCyYZ2O6e/0WGi61/XVdkUbGqw=";
+    };
+    postPatch = ''
+      substituteInPlace spawning.lua \
+        --replace-fail \
+          'local spawn_interval = tonumber(minetest.settings:get("creatura_spawn_interval")) or 10' \
+          $'end\ndo\nlocal spawn_interval = tonumber(minetest.settings:get("creatura_spawn_interval")) or 10'
+    '';
   };
 
   # Draconis targets Minetest Game and hardcodes some of its item names, which
@@ -52,6 +65,22 @@
       rev = "beb0288295637f7faae8758519fc3d8584a4e003"; # 2.0.6
       hash = "sha256-Zk4aLgJH1GtIXdHQo2gl64KGuO+cW9ij9RXlVx4faSc=";
     };
+    # Gameplay fixes:
+    # - Nest generation read its setting with settings:get(key, default),
+    #   which has no default, so nests (and with them dragons) never spawned.
+    #   Each nest now also gets a dragon egg on its floor. For terrain
+    #   generated before this, /dragon_nest_backfill [rate] rolls nests on
+    #   the chunks listed in <world>/dragon_nest_backfill.txt ("x y z"
+    #   mapchunk indices), skipping any chunk with chests, planks, rails etc.
+    #   Build the list from map.sqlite's complete chunks, minus columns near
+    #   any "places node"/"digs" position in the server log.
+    # - Jungle wyverns' biome list was always empty (ipairs over a name-keyed
+    #   table), so they spawned on leaves everywhere, often in pairs. They now
+    #   stay in jungles, come singly, are far weaker (30 HP, 1-heart bite,
+    #   was 300 HP, 2.5 hearts), take quicker hits and drop dragon bones.
+    # - Adult dragons: 1000 HP at half damage taken and a 20 HP (one-shot)
+    #   bite become 300 HP at full damage and an 8 HP bite.
+    patches = [./luanti-draconis.patch];
     postPatch = ''
       # Mineclonia's per-player creative mode requires player names, not
       # ObjectRefs. Passing the object crashes target selection, feeding

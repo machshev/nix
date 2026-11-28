@@ -1,0 +1,327 @@
+diff -ruN a/mapgen.lua b/mapgen.lua
+--- a/mapgen.lua	2026-11-28 14:11:09.574603485 +0000
++++ b/mapgen.lua	2026-11-28 14:29:54.807809893 +0000
+@@ -6,9 +6,9 @@
+ -- Settings --
+ --------------
+ 
+-local nest_spawning = minetest.settings:get("nest_spawning", true)
++local nest_spawning = minetest.settings:get_bool("nest_spawning", true)
+ 
+-local cavern_spawning = minetest.settings:get("cavern_spawning", false)
++local cavern_spawning = minetest.settings:get_bool("cavern_spawning", false)
+ 
+ local nest_spawn_rate = tonumber(minetest.settings:get("nest_spawn_rate")) or 128
+ 
+@@ -89,6 +89,26 @@
+ 	return data.heat > 60 and data.humidity < 80
+ end
+ 
++-- Leave an egg on the nest floor near where the dragon spawns, so eggs can be
++-- found rather than only (rarely) dropped by killed adults.
++local function place_nest_egg(x, y, z, kind)
++	local colors = {}
++	for color in pairs(draconis["colors_" .. kind] or {}) do
++		table.insert(colors, color)
++	end
++	if #colors == 0 then return end
++	local ex, ez = x + random(-3, 3), z + random(-3, 3)
++	for ey = y + 2, y - 10, -1 do
++		local below = minetest.registered_nodes[minetest.get_node({x = ex, y = ey - 1, z = ez}).name]
++		if minetest.get_node({x = ex, y = ey, z = ez}).name == "air"
++		and below and below.walkable then
++			minetest.set_node({x = ex, y = ey, z = ez},
++				{name = "draconis:egg_" .. kind .. "_" .. colors[random(#colors)]})
++			return
++		end
++	end
++end
++
+ ------------------
+ -- VM Functions --
+ ------------------
+@@ -209,6 +229,7 @@
+ 		local meta = minetest.get_meta({x = center_x, y = center_y, z = center_z})
+ 		meta:set_string("mob", "draconis:fire_dragon")
+ 		meta:set_string("gender", gender)
++		place_nest_egg(center_x, center_y, center_z, "fire")
+ 		local _, closest_player = get_nearest_player(pos)
+ 		if closest_player then
+ 			local name = closest_player:get_player_name()
+@@ -218,6 +239,7 @@
+ 			end
+ 		end
+ 	end)
++	return true
+ end
+ 
+ local function generate_ice_dragon_nest(minp, maxp, area, data)
+@@ -334,6 +356,7 @@
+ 		local meta = minetest.get_meta({x = center_x, y = center_y, z = center_z})
+ 		meta:set_string("mob", "draconis:ice_dragon")
+ 		meta:set_string("gender", gender)
++		place_nest_egg(center_x, center_y, center_z, "ice")
+ 		local _, closest_player = get_nearest_player(pos)
+ 		if closest_player then
+ 			local name = closest_player:get_player_name()
+@@ -343,6 +366,7 @@
+ 			end
+ 		end
+ 	end)
++	return true
+ end
+ 
+ -- Nests --
+@@ -428,6 +452,7 @@
+ 		local meta = minetest.get_meta({x = center_x, y = center_y, z = center_z})
+ 		meta:set_string("mob", "draconis:fire_dragon")
+ 		meta:set_string("gender", gender)
++		place_nest_egg(center_x, center_y, center_z, "fire")
+ 		local _, closest_player = get_nearest_player(pos)
+ 		if closest_player then
+ 			local name = closest_player:get_player_name()
+@@ -520,6 +545,7 @@
+ 		local meta = minetest.get_meta({x = center_x, y = center_y, z = center_z})
+ 		meta:set_string("mob", "draconis:ice_dragon")
+ 		meta:set_string("gender", gender)
++		place_nest_egg(center_x, center_y, center_z, "ice")
+ 		local _, closest_player = get_nearest_player(pos)
+ 		if closest_player then
+ 			local name = closest_player:get_player_name()
+@@ -639,3 +665,138 @@
+ 		end
+ 	end
+ end)
++
++-------------------------
++-- Backfilling Nests --
++-------------------------
++
++-- Nests never generated before this was fixed, so /dragon_nest_backfill
++-- gives chunks generated earlier the roll they missed. It reads mapchunk
++-- indices ("x y z" per line) from dragon_nest_backfill.txt in the world
++-- directory; build that list from map.sqlite, leaving out anywhere players
++-- have been. Each chunk's roll is seeded from its position, so the outcome is
++-- fixed, and chunks given a nest are remembered so a rerun skips them.
++
++local storage = minetest.get_mod_storage()
++local chunksize = tonumber(minetest.get_mapgen_setting("chunksize")) or 5
++local chunk_nodes = chunksize * 16
++local chunk_offset = -16 * math.floor(chunksize / 2)
++
++-- Player-made (or village) nodes a nest must not wreck. Deliberately broad:
++-- skipping a chunk only costs a nest.
++local function has_structures(minp, maxp)
++	if #minetest.find_nodes_with_meta(minp, maxp) > 0 then return true end
++	return #minetest.find_nodes_in_area(minp, maxp, {
++		"group:wood", "group:door", "group:bed", "group:rail", "group:glass",
++		"group:advtrains_track", "mcl_core:glass"
++	}) > 0
++end
++
++local function backfill_chunk(minp, maxp)
++	if has_structures(minp, maxp) then return nil, "structures" end
++	local vm = VoxelManip()
++	local emin, emax = vm:read_from_map(vector.subtract(minp, 16), vector.add(maxp, 16))
++	local area = VoxelArea:new{MinEdge = emin, MaxEdge = emax}
++	local data = vm:get_data()
++
++	-- Same placement test as register_on_generated below, minus the
++	-- mapgen-only heightmap.
++	local heights = {}
++	for z = minp.z + 8, maxp.z - 7, 8 do
++		for x = minp.x + 8, maxp.x - 7, 8 do
++			for y = minp.y, maxp.y do
++				local vi_name = minetest.get_name_from_content_id(data[area:index(x, y, z)])
++				if not creatura.get_node_def(vi_name).walkable then
++					table.insert(heights, y)
++					break
++				end
++			end
++		end
++	end
++	local avg_height = average(heights)
++	if not (avg_height > 4) then return nil, "too low" end
++
++	local pos = {
++		x = math.floor((minp.x + maxp.x) / 2),
++		y = avg_height,
++		z = math.floor((minp.z + maxp.z) / 2)
++	}
++	local kind
++	if is_cold_biome(pos) then
++		kind = generate_ice_dragon_nest(minp, maxp, area, data) and "ice"
++	elseif is_warm_biome(pos) then
++		kind = generate_fire_dragon_nest(minp, maxp, area, data) and "fire"
++	end
++	if not kind then return nil, "biome or no surface" end
++	vm:set_data(data)
++	vm:write_to_map(true)
++	return kind, pos
++end
++
++minetest.register_chatcommand("dragon_nest_backfill", {
++	privs = {server = true},
++	params = "[rate]",
++	description = "Roll dragon nests (1 in rate chunks, default nest_spawn_rate) for the old chunks listed in dragon_nest_backfill.txt",
++	func = function(name, param)
++		local rate = tonumber(param) or nest_spawn_rate
++		local path = minetest.get_worldpath() .. "/dragon_nest_backfill.txt"
++		local file = io.open(path)
++		if not file then return false, "Missing " .. path end
++		local queue = {}
++		for line in file:lines() do
++			local x, y, z = line:match("^%s*(-?%d+)%s+(-?%d+)%s+(-?%d+)")
++			if x then
++				table.insert(queue, {x = tonumber(x), y = tonumber(y), z = tonumber(z)})
++			end
++		end
++		file:close()
++		local total = #queue
++		local hits, nests = 0, 0
++
++		local function report(msg)
++			minetest.log("action", "[draconis] " .. msg)
++			if minetest.get_player_by_name(name) then
++				minetest.chat_send_player(name, msg)
++			end
++		end
++
++		local function step()
++			local c = table.remove(queue)
++			while c do
++				local key = "nest_backfill:" .. c.x .. "," .. c.y .. "," .. c.z
++				local seed = (c.x * 73856093 + c.y * 19349663 + c.z * 83492791) % 2147483647
++				if storage:get_int(key) == 0
++				and PcgRandom(seed):next(1, rate) == 1 then
++					hits = hits + 1
++					local minp = {
++						x = chunk_offset + c.x * chunk_nodes,
++						y = chunk_offset + c.y * chunk_nodes,
++						z = chunk_offset + c.z * chunk_nodes
++					}
++					local maxp = vector.add(minp, chunk_nodes - 1)
++					minetest.emerge_area(vector.subtract(minp, 16), vector.add(maxp, 16),
++						function(_, _, remaining)
++							if remaining > 0 then return end
++							local kind, pos = backfill_chunk(minp, maxp)
++							if kind then
++								storage:set_int(key, 1)
++								nests = nests + 1
++								report(("Generated %s dragon nest near %s")
++									:format(kind, minetest.pos_to_string(vector.round(pos))))
++							else
++								minetest.log("action", ("[draconis] No nest in chunk %s: %s"):format(key, pos))
++							end
++							minetest.after(0.5, step)
++						end)
++					return
++				end
++				c = table.remove(queue)
++			end
++			report(("Dragon nest backfill done: %d of %d chunks won the roll, %d got nests")
++				:format(hits, total, nests))
++		end
++
++		step()
++		return true, ("Rolling dragon nests (1 in %d) for %d chunks..."):format(rate, total)
++	end
++})
+diff -ruN a/mobs/fire_dragon.lua b/mobs/fire_dragon.lua
+--- a/mobs/fire_dragon.lua	2026-11-28 14:11:09.574603485 +0000
++++ b/mobs/fire_dragon.lua	2026-11-28 14:11:58.134541029 +0000
+@@ -19,12 +19,12 @@
+ 
+ creatura.register_mob("draconis:fire_dragon", {
+ 	-- Stats
+-	max_health = 1000,
++	max_health = 300,
+ 	max_hunger = 500,
+ 	max_breath = 600,
+ 	fire_resistance = 1,
+-	armor_groups = {fleshy = 50},
+-	damage = 20,
++	armor_groups = {fleshy = 100},
++	damage = 8,
+ 	turn_rate = 2,
+ 	speed = 24,
+ 	tracking_range = 128,
+diff -ruN a/mobs/ice_dragon.lua b/mobs/ice_dragon.lua
+--- a/mobs/ice_dragon.lua	2026-11-28 14:11:09.575603484 +0000
++++ b/mobs/ice_dragon.lua	2026-11-28 14:12:00.133538495 +0000
+@@ -19,11 +19,11 @@
+ 
+ creatura.register_mob("draconis:ice_dragon", {
+ 	-- Stats
+-	max_health = 1000,
++	max_health = 300,
+ 	max_hunger = 500,
+ 	max_breath = 0,
+-	armor_groups = {fleshy = 50},
+-	damage = 20,
++	armor_groups = {fleshy = 100},
++	damage = 8,
+ 	speed = 24,
+ 	tracking_range = 64,
+ 	despawn_after = false,
+diff -ruN a/mobs/jungle_wyvern.lua b/mobs/jungle_wyvern.lua
+--- a/mobs/jungle_wyvern.lua	2026-11-28 14:11:09.575603484 +0000
++++ b/mobs/jungle_wyvern.lua	2026-11-28 14:12:13.236521955 +0000
+@@ -8,10 +8,10 @@
+ 
+ creatura.register_mob("draconis:jungle_wyvern", {
+ 	-- Stats
+-	max_health = 300,
++	max_health = 30,
+ 	max_hunger = 200,
+ 	armor_groups = {fleshy = 100},
+-	damage = 5,
++	damage = 2,
+ 	turn_rate = 6,
+ 	speed = 32,
+ 	tracking_range = 64,
+@@ -60,7 +60,9 @@
+ 			length = 1
+ 		}
+ 	},
+-	drops = {}, -- Set in on_activate
++	drops = {
++		{name = "draconis:dragon_bone", min = 1, max = 2, chance = 1}
++	},
+ 	follow = {
+ 		"group:food_meat"
+ 	},
+@@ -178,7 +180,7 @@
+ 		draconis.wyvern_rightclick(self, clicker)
+ 	end,
+ 	on_punch = function(self, puncher, time_from_last_punch, tool_capabilities, direction, damage)
+-		if time_from_last_punch < 0.66
++		if time_from_last_punch < 0.4
+ 		or (self.passenger and puncher == self.passenger)
+ 		or (self.rider and puncher == self.rider) then return end
+ 		creatura.basic_punch_func(self, puncher, time_from_last_punch, tool_capabilities, direction, damage)
+@@ -202,9 +204,12 @@
+ local biomes = {}
+ 
+ minetest.register_on_mods_loaded(function()
+-	for name, def in ipairs(minetest.registered_biomes) do
+-		if name:find("jungle")
+-		or name:find("rainforest")
++	-- registered_biomes is keyed by name, so ipairs found nothing and wyverns
++	-- spawned on leaves in every biome. Mineclonia's names are capitalised.
++	for name, def in pairs(minetest.registered_biomes) do
++		local lname = name:lower()
++		if (lname:find("jungle")
++		or lname:find("rainforest"))
+ 		and (def.y_max or 1) > 0 then
+ 			table.insert(biomes, name)
+ 		end
+@@ -216,7 +221,7 @@
+ creatura.register_mob_spawn("draconis:jungle_wyvern", {
+ 	chance = spawn_rate,
+ 	min_group = 1,
+-	max_group = 2,
++	max_group = 1,
+ 	biomes = biomes,
+ 	nodes = {"group:leaves"}
+ })
