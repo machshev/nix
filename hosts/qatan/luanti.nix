@@ -103,6 +103,24 @@
         --replace-fail '"default:steel_ingot"' '"mcl_core:iron_ingot"'
       substituteInPlace mod.conf \
         --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces,"
+      # Dragons and wyverns eat group:food_meat (Minetest Game's group), which
+      # no Mineclonia item has, so dragons couldn't be fed or wyverns tamed.
+      # Cooked meat also counts towards a dragon's growth.
+      cat >> init.lua <<'EOF'
+
+      minetest.register_on_mods_loaded(function()
+      	for _, meat in ipairs({"beef", "porkchop", "chicken", "mutton", "rabbit"}) do
+      		for _, name in ipairs({"mcl_mobitems:" .. meat, "mcl_mobitems:cooked_" .. meat}) do
+      			local def = minetest.registered_items[name]
+      			if def then
+      				local groups = table.copy(def.groups or {})
+      				groups.food_meat = 1
+      				minetest.override_item(name, {groups = groups})
+      			end
+      		end
+      	end
+      end)
+      EOF
     '';
   };
 
