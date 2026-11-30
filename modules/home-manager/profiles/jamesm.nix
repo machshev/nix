@@ -2,6 +2,7 @@
   imports = [
     # ../cad.nix
     ../ai.nix
+    ../calibre.nix
     ../dev.nix
     ../dictation.nix
     ../fish.nix
