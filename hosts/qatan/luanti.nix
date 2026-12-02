@@ -121,6 +121,10 @@
       	end
       end)
       EOF
+      # Owned dragons switch to follow mode when their owner dies and fly
+      # back to the respawn point.
+      cp ${./luanti-draconis-recall.lua} recall.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/recall.lua")' >> init.lua
     '';
   };
 
@@ -433,6 +437,13 @@ in {
       # Strings, not bools: the module renders false as an empty value, which
       # Luanti ignores in favour of the default (PvP defaults to on).
       enable_pvp = "false";
+      # Flying dragons outrun the default terrain sending (12 mapblocks =
+      # 192 nodes, 40 blocks in flight), leaving players in fog at the edge
+      # of the loaded map. Send further and faster; clients still need their
+      # viewing range raised to see the extra distance. Kept modest because
+      # loaded area grows with the cube of this and memory is capped at 4G.
+      max_block_send_distance = 16;
+      max_simultaneous_block_sends_per_client = 100;
     };
   };
 
