@@ -8,7 +8,6 @@
   ];
 
   home.packages = with pkgs; [
-    nitrogen
     mako
 
     blueman
@@ -160,10 +159,6 @@
         {command = "nm-applet";}
         {command = "blueman-applet &";}
         {command = "/run/current-system/sw/libexec/polkit-gnome-authentication-agent-1 &";}
-        {
-          command = "nitrogen --restore";
-          always = true;
-        }
         {command = "systemctl --user import-environment XDG_DATA_DIRS PATH";}
         {command = "dbus-update-activation-environment --systemd XDG_DATA_DIRS PATH";}
       ];

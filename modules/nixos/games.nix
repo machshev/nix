@@ -28,8 +28,18 @@ with lib; {
 
       # Midtown Madness 2 uses DirectPlay 4 for multiplayer.
       networking.firewall = {
-        allowedTCPPortRanges = [{from = 2300; to = 2400;}];
-        allowedUDPPortRanges = [{from = 2300; to = 2400;}];
+        allowedTCPPortRanges = [
+          {
+            from = 2300;
+            to = 2400;
+          }
+        ];
+        allowedUDPPortRanges = [
+          {
+            from = 2300;
+            to = 2400;
+          }
+        ];
         allowedTCPPorts = [47624];
         allowedUDPPorts = [47624];
       };
@@ -54,7 +64,6 @@ with lib; {
             '';
         }))
         luanti-client
-        zeroad
         supertux
         supertuxkart
         mindustry

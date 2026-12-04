@@ -38,8 +38,9 @@ with lib; {
       alsa.enable = true;
       alsa.support32Bit = true;
       pulse.enable = true;
-      jack.enable = true;
     };
+    # JACK apps run via `pw-jack <app>` rather than a global LD_LIBRARY_PATH.
+    environment.systemPackages = [config.services.pipewire.package.jack];
 
     services.pipewire.extraConfig.pipewire."92-low-latency" = {
       "context.properties" = {

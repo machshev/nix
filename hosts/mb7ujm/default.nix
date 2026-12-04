@@ -13,7 +13,6 @@
       nativeBuildInputs = (old.nativeBuildInputs or []) ++ [pkgs.pkg-config];
       buildInputs = (old.buildInputs or []) ++ [pkgs.libgpiod];
     });
-
 in {
   imports = [
     (modulesPath + "/installer/sd-card/sd-image-aarch64.nix")
@@ -121,16 +120,16 @@ in {
     avahi = {
       enable = true;
       nssmdns4 = true;
-      publish = {
-        enable = true;
-        addresses = true;
+      settings.publish = {
+        disable-publishing = false;
+        publish-addresses = true;
       };
     };
 
-    journald.extraConfig = ''
-      SystemMaxUse=64M
-      RuntimeMaxUse=16M
-    '';
+    journald.settings.Journal = {
+      SystemMaxUse = "64M";
+      RuntimeMaxUse = "16M";
+    };
 
     udev = {
       packages = [direwolf];

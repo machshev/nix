@@ -1,7 +1,4 @@
-{
-  pkgs,
-  ...
-}: let
+{pkgs, ...}: let
   # Luanti is engine-only since 5.8 and nixpkgs packages no games, so fetch
   # Mineclonia (a Minecraft-like survival game) ourselves. Clients don't need
   # it installed: they download the game's media from the server on joining.
@@ -103,6 +100,14 @@
         --replace-fail '"default:steel_ingot"' '"mcl_core:iron_ingot"'
       substituteInPlace mod.conf \
         --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces,"
+      # Luanti 5.18 refuses to re-register an item with its own registered
+      # definition table, so override on_place instead.
+      for element in fire ice; do
+        substituteInPlace mobs/''${element}_dragon.lua \
+          --replace-fail \
+            "minetest.register_craftitem(\"draconis:spawn_''${element}_dragon\", spawn_egg_def)" \
+            "minetest.override_item(\"draconis:spawn_''${element}_dragon\", {on_place = spawn_egg_def.on_place})"
+      done
       # Dragons and wyverns eat group:food_meat (Minetest Game's group), which
       # no Mineclonia item has, so dragons couldn't be fed or wyverns tamed.
       # Cooked meat also counts towards a dragon's growth.
@@ -363,13 +368,13 @@
         hash = "sha256-WOtwZpXAXIZg7UC2+7TzcxHlXM3ilTioeLrHRBM6+EA=";
       };
       postPatch = ''
-        substituteInPlace elepower_dynamics/crafting.lua \
-          --replace-fail 'minetest.register_craft({
-    type = "cooking",
-    output = "elepower_dynamics:steel_ingot",
-    recipe = "elepower_dynamics:iron_ingot",
-    cooktime = 20
-})' ""
+                substituteInPlace elepower_dynamics/crafting.lua \
+                  --replace-fail 'minetest.register_craft({
+            type = "cooking",
+            output = "elepower_dynamics:steel_ingot",
+            recipe = "elepower_dynamics:iron_ingot",
+            cooktime = 20
+        })' ""
       '';
     };
     fluid_lib = contentdb {

@@ -44,7 +44,11 @@
     ++ lib.optionals isDesktop (with pkgs; [wayvnc])
     ++ [
       # editors and viewing
-      (if isDesktop then pkgs-machshev.neovim else pkgs.neovim)
+      (
+        if isDesktop
+        then pkgs-machshev.neovim
+        else pkgs.neovim
+      )
     ];
 
   programs.alacritty = lib.mkIf isDesktop {

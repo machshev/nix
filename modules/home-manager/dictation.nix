@@ -93,16 +93,15 @@
   # Streaming plays no stop sound, only "complete" once the text is typed, and
   # upstream's is a full-volume 900->1100 Hz step with a click at the jump;
   # here it's a smooth sweep at half volume. 0.49 matches upstream's amplitude.
-  feedbackTheme =
-    pkgs.runCommand "voxtype-sounds" {nativeBuildInputs = [pkgs.sox];} ''
-      mkdir $out && cd $out
-      tone() { sox -n -r 44100 -b 16 -c 1 "$1" synth "$2" sine "$3" fade t "$4" 0 "$4" vol "$5"; }
-      tone start.wav    0.05 1200     0.01  0.49
-      tone stop.wav     0.05 800      0.01  0.49
-      tone complete.wav 0.06 900-1100 0.015 0.25
-      tone cancel.wav   0.04 600      0.008 0.49
-      tone error.wav    0.1  400-300  0.015 0.49
-    '';
+  feedbackTheme = pkgs.runCommand "voxtype-sounds" {nativeBuildInputs = [pkgs.sox];} ''
+    mkdir $out && cd $out
+    tone() { sox -n -r 44100 -b 16 -c 1 "$1" synth "$2" sine "$3" fade t "$4" 0 "$4" vol "$5"; }
+    tone start.wav    0.05 1200     0.01  0.49
+    tone stop.wav     0.05 800      0.01  0.49
+    tone complete.wav 0.06 900-1100 0.015 0.25
+    tone cancel.wav   0.04 600      0.008 0.49
+    tone error.wav    0.1  400-300  0.015 0.49
+  '';
 
   # One config per spoken language: the OpenVINO engine takes a single fixed
   # language, and only whisper's honours voxtype's --language override.

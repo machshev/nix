@@ -66,7 +66,7 @@ with lib; {
       # boot.blacklistedKernelModules = ["nouveau"];
 
       # modesetting.enable doesn't reliably add this in newer nixpkgs
-      boot.kernelParams = [ "nvidia-drm.modeset=1" ];
+      boot.kernelParams = ["nvidia-drm.modeset=1"];
 
       # GDM Wayland greeter fails with NVIDIA 470 — use X11 for the greeter only
       services.displayManager.gdm.settings.daemon.WaylandEnable = false;

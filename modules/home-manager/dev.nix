@@ -6,34 +6,34 @@
 }: {
   home.packages =
     (with pkgs; [
-    # Common
-    direnv
-    gh
-    git
-    git-interactive-rebase-tool
-    gnumake
-    tokei
+      # Common
+      direnv
+      gh
+      git
+      git-interactive-rebase-tool
+      gnumake
+      tokei
 
-    # Common lsp
-    typos-lsp
-    nil # nix
-    bash-language-server
+      # Common lsp
+      typos-lsp
+      nil # nix
+      bash-language-server
 
-    # C
-    gcc
+      # C
+      gcc
 
-    # Shell
-    shellcheck
-    shfmt
+      # Shell
+      shellcheck
+      shfmt
 
-    # Docker
-    docker-compose
+      # Docker
+      docker-compose
 
-    # eda
-    usbutils
-  ])
-  ++ lib.optionals isDesktop (with pkgs; [
-    # libvirt
-    virt-manager
-  ]);
+      # eda
+      usbutils
+    ])
+    ++ lib.optionals isDesktop (with pkgs; [
+      # libvirt
+      virt-manager
+    ]);
 }

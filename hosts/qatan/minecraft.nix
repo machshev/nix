@@ -5,7 +5,6 @@
   pkgs-unstable,
   ...
 }: {
-
   networking.firewall.allowedUDPPorts = [
     19132 # Minecraft bedrock (GeyserMC)
   ];
