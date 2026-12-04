@@ -440,9 +440,11 @@ in {
       # Flying dragons outrun the default terrain sending (12 mapblocks =
       # 192 nodes, 40 blocks in flight), leaving players in fog at the edge
       # of the loaded map. Send further and faster; clients still need their
-      # viewing range raised to see the extra distance. Kept modest because
-      # loaded area grows with the cube of this and memory is capped at 4G.
-      max_block_send_distance = 16;
+      # viewing_range raised to match (320) to see the extra distance. Each
+      # mapblock costs ~16K in memory and the loaded area grows with the cube
+      # of this (radius 20 is at most ~33k blocks, ~550M per player), so keep
+      # an eye on the 4G cap below if several players fly at once.
+      max_block_send_distance = 20;
       max_simultaneous_block_sends_per_client = 100;
     };
   };
