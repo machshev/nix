@@ -138,6 +138,12 @@
       # No fall damage from the drop after getting off a dragon or wyvern.
       cp ${./luanti-draconis-dismount.lua} dismount.lua
       echo 'dofile(minetest.get_modpath("draconis") .. "/dismount.lua")' >> init.lua
+      # /dragon_bodies and /revive_dragon: bring back a dead, unlooted dragon.
+      cp ${./luanti-draconis-revive.lua} revive.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/revive.lua")' >> init.lua
+      # Owned dragons and wyverns respawn at their owner's bed instead of dying.
+      cp ${./luanti-draconis-respawn.lua} respawn.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/respawn.lua")' >> init.lua
     '';
   };
 
