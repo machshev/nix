@@ -12,6 +12,8 @@
 --                        make a new owned dragon next to you, for one whose
 --                        body is gone. Eyes and wing markings are random.
 --                        Pass the old dragon id to keep its bond.
+-- /dragon_colour <name> <colour>
+--                        recolour a named dragon near you
 
 local RANGE = 128
 
@@ -184,5 +186,50 @@ minetest.register_chatcommand("recreate_dragon", {
 				minetest.pos_to_string(vector.round(pos))))
 		return true, ("Recreated %s, a %s %s dragon aged %s for %s (id %s).")
 			:format(nametag, colour, kind, age, owner, ent.dragon_id)
+	end,
+})
+
+minetest.register_chatcommand("dragon_colour", {
+	params = "<name> <colour>",
+	description = "Change the colour of a named dragon near you",
+	privs = {server = true},
+	func = function(name, param)
+		local player = minetest.get_player_by_name(name)
+		if not player then return false, "Must be in game." end
+		local nametag, colour = param:match("^(%S+)%s+(%S+)$")
+		if not nametag then return false, "Usage: /dragon_colour <name> <colour>" end
+		local pos = player:get_pos()
+		for _, ent in pairs(minetest.luaentities) do
+			local obj_pos = ent.object and ent.object:get_pos()
+			if obj_pos
+			and (ent.name == "draconis:fire_dragon" or ent.name == "draconis:ice_dragon")
+			and ent.nametag and ent.nametag:lower() == nametag:lower()
+			and ent.hp and ent.hp > 0
+			and vector.distance(pos, obj_pos) <= RANGE then
+				local kind = ent.name:match("^draconis:(%a+)_dragon$")
+				local texture_no = table.indexof(colours[kind], colour)
+				if texture_no < 1 then
+					return false, "Colour must be one of: " .. table.concat(colours[kind], ", ")
+				end
+				if ent.rider or ent.passenger then
+					return false, "Get off " .. ent.nametag .. " first."
+				end
+				local data = minetest.deserialize(ent:staticdata())
+				data.texture_no = texture_no
+				local yaw = ent.object:get_yaw()
+				local entity_name = ent.name
+				ent.object:remove()
+				local obj = minetest.add_entity(obj_pos, entity_name, minetest.serialize(data))
+				if not obj then
+					minetest.log("error", "[draconis revive] failed to recolour "
+						.. entity_name .. " with " .. minetest.serialize(data))
+					return false, "Failed to respawn the dragon; its data is in the server log."
+				end
+				obj:set_yaw(yaw)
+				minetest.log("action", ("[draconis revive] %s made %s %s"):format(name, ent.nametag, colour))
+				return true, ("%s is now %s."):format(ent.nametag, colour)
+			end
+		end
+		return false, ("No living dragon called %s within %d nodes."):format(nametag, RANGE)
 	end,
 })
