@@ -1,0 +1,69 @@
+diff --git a/api/mount.lua b/api/mount.lua
+index 04617d3..6dab220 100644
+--- a/api/mount.lua
++++ b/api/mount.lua
+@@ -295,6 +295,16 @@ end
+ 
+ local requesting_passenger = {}
+ 
++-- Sneak only dismounts within this many nodes of the ground (or water);
++-- higher up it makes the mount descend instead, so a stray sneak mid-flight
++-- doesn't drop the rider.
++local DISMOUNT_HEIGHT = 5
++
++local function near_ground(self)
++	return self.touching_ground
++	or creatura.sensor_floor(self, DISMOUNT_HEIGHT, true) < DISMOUNT_HEIGHT
++end
++
+ local function passenger_form(player)
+ 	local name = player:get_player_name()
+ 	local formspec = {
+@@ -573,6 +583,9 @@ creatura.register_utility("draconis:mount", function(self)
+ 						_self:set_vertical_velocity(0)
+ 					end
+ 				end
++				if control.sneak then
++					_self:set_vertical_velocity(-12)
++				end
+ 				if _self.touching_ground
+ 				and control.down then
+ 					is_landed = true
+@@ -614,7 +627,7 @@ creatura.register_utility("draconis:mount", function(self)
+ 
+ 		_self:move_head(look_yaw, look_dir.y)
+ 
+-		if control.sneak
++		if (control.sneak and (is_landed or near_ground(_self)))
+ 		or player:get_player_name() ~= _self.owner then
+ 			draconis.detach_player(_self, player)
+ 			if pssngr then
+@@ -623,7 +636,8 @@ creatura.register_utility("draconis:mount", function(self)
+ 			return true
+ 		end
+ 		if pssngr
+-		and pssngr:get_player_control().sneak then
++		and pssngr:get_player_control().sneak
++		and (is_landed or near_ground(_self)) then
+ 			draconis.detach_player(_self, pssngr)
+ 		end
+ 	end
+@@ -724,6 +738,9 @@ creatura.register_utility("draconis:wyvern_mount", function(self)
+ 					_self:set_vertical_velocity(0)
+ 					_self:set_forward_velocity(0)
+ 				end
++				if control.sneak then
++					_self:set_vertical_velocity(-12)
++				end
+ 				_self:tilt_to(look_yaw, 4)
+ 				if _self.touching_ground
+ 				and control.down then
+@@ -785,7 +802,7 @@ creatura.register_utility("draconis:wyvern_mount", function(self)
+ 			end
+ 		end
+ 
+-		if control.sneak
++		if (control.sneak and (is_landed or near_ground(_self)))
+ 		or player:get_player_name() ~= _self.owner then
+ 			draconis.detach_player(_self, player)
+ 			return true

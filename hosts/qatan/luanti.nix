@@ -77,7 +77,12 @@
     #   was 300 HP, 2.5 hearts), take quicker hits and drop dragon bones.
     # - Adult dragons: 1000 HP at half damage taken and a 20 HP (one-shot)
     #   bite become 300 HP at full damage and an 8 HP bite.
-    patches = [./luanti-draconis.patch];
+    # - Sneak only dismounts a dragon or wyvern within 5 nodes of the ground;
+    #   higher up it descends instead, so a stray sneak doesn't drop the rider.
+    patches = [
+      ./luanti-draconis.patch
+      ./luanti-draconis-mount.patch
+    ];
     postPatch = ''
       # Mineclonia's per-player creative mode requires player names, not
       # ObjectRefs. Passing the object crashes target selection, feeding
@@ -99,7 +104,7 @@
       substituteInPlace nodes.lua \
         --replace-fail '"default:steel_ingot"' '"mcl_core:iron_ingot"'
       substituteInPlace mod.conf \
-        --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces,"
+        --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces, mcl_damage,"
       # Luanti 5.18 refuses to re-register an item with its own registered
       # definition table, so override on_place instead.
       for element in fire ice; do
@@ -130,6 +135,9 @@
       # back to the respawn point.
       cp ${./luanti-draconis-recall.lua} recall.lua
       echo 'dofile(minetest.get_modpath("draconis") .. "/recall.lua")' >> init.lua
+      # No fall damage from the drop after getting off a dragon or wyvern.
+      cp ${./luanti-draconis-dismount.lua} dismount.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/dismount.lua")' >> init.lua
     '';
   };
 
