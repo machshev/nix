@@ -7,6 +7,11 @@
 --                        name) at full health
 --
 -- Stand near the body so its mapblock is loaded.
+--
+-- /recreate_dragon <fire|ice> <owner> <age> <colour> <name> [id]
+--                        make a new owned dragon next to you, for one whose
+--                        body is gone. Eyes and wing markings are random.
+--                        Pass the old dragon id to keep its bond.
 
 local RANGE = 128
 
@@ -98,5 +103,86 @@ minetest.register_chatcommand("revive_dragon", {
 		obj:set_yaw(yaw)
 		minetest.log("action", ("[draconis revive] %s revived %s"):format(name, desc))
 		return true, "Revived " .. desc .. "."
+	end,
+})
+
+local colours = {
+	fire = {"black", "bronze", "green", "red", "gold"},
+	ice = {"light_blue", "sapphire", "slate", "white", "silver"},
+}
+
+-- Hatched dragons start around 0.02 and grow 0.0099 per day of age, up to
+-- day 150 (see increase_age in api/api.lua).
+local function growth_for(age)
+	local stage = age <= 25 and 1 or age <= 50 and 2 or age <= 75 and 3 or 4
+	return 0.02 + 0.0099 * math.min(age, 150), stage
+end
+
+function draconis.recreate_dragon(pos, kind, owner, age, colour, nametag, id)
+	local texture_no = table.indexof(colours[kind] or {}, colour)
+	if texture_no < 1 then
+		return nil, "Colour must be one of: " .. table.concat(colours[kind] or {}, ", ")
+	end
+	if id and draconis.dragons[id] then
+		return nil, "Dragon id " .. id .. " belongs to a living dragon."
+	end
+	local name = "draconis:" .. kind .. "_dragon"
+	local obj = minetest.add_entity(pos, name)
+	local ent = obj and obj:get_luaentity()
+	if not ent then return nil, "Couldn't spawn the dragon." end
+
+	local scale, stage = growth_for(age)
+	local generated_id = ent.dragon_id
+	ent:memorize("owner", owner)
+	ent:memorize("nametag", nametag)
+	ent:memorize("age", age)
+	ent:memorize("growth_scale", scale)
+	ent:memorize("growth_stage", stage)
+	ent:memorize("child", age <= 25 or nil)
+	ent:memorize("order", "stay")
+	ent:memorize("fly_allowed", true)
+	ent:memorize("is_landed", true)
+	if id then ent:memorize("dragon_id", id) end
+
+	local data = minetest.deserialize(ent:staticdata())
+	data.hp = math.ceil((ent.max_health or 10) * scale)
+	data.texture_no = texture_no
+	obj:remove()
+	draconis.dragons[generated_id] = nil
+
+	obj = minetest.add_entity(pos, name, minetest.serialize(data))
+	if not obj then
+		minetest.log("error", "[draconis revive] failed to recreate " .. name
+			.. " with " .. minetest.serialize(data))
+		return nil, "Failed to spawn the dragon; its data is in the server log."
+	end
+	return obj
+end
+
+minetest.register_chatcommand("recreate_dragon", {
+	params = "<fire|ice> <owner> <age> <colour> <name> [id]",
+	description = "Make a new owned dragon next to you, to replace a lost one",
+	privs = {server = true},
+	func = function(name, param)
+		local player = minetest.get_player_by_name(name)
+		if not player then return false, "Must be in game." end
+		local kind, owner, age, colour, nametag, id =
+			param:match("^(%a+)%s+(%S+)%s+(%d+)%s+(%S+)%s+(%S+)%s*(%d*)$")
+		if not kind or not colours[kind] then
+			return false, "Usage: /recreate_dragon <fire|ice> <owner> <age> <colour> <name> [id]"
+		end
+		if id == "" then id = nil end
+		local pos = vector.add(player:get_pos(),
+			vector.multiply(player:get_look_dir(), 6))
+		pos.y = player:get_pos().y + 1
+		local obj, err = draconis.recreate_dragon(pos, kind, owner,
+			tonumber(age), colour, nametag, id)
+		if not obj then return false, err end
+		local ent = obj:get_luaentity()
+		minetest.log("action", ("[draconis revive] %s recreated %s %q (id %s, age %s, %s) for %s at %s")
+			:format(name, kind, nametag, ent.dragon_id, age, colour, owner,
+				minetest.pos_to_string(vector.round(pos))))
+		return true, ("Recreated %s, a %s %s dragon aged %s for %s (id %s).")
+			:format(nametag, colour, kind, age, owner, ent.dragon_id)
 	end,
 })
