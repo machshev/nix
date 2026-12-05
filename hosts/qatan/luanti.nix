@@ -79,9 +79,13 @@
     #   bite become 300 HP at full damage and an 8 HP bite.
     # - Sneak only dismounts a dragon or wyvern within 5 nodes of the ground;
     #   higher up it descends instead, so a stray sneak doesn't drop the rider.
+    # - Tamed dragons and wyverns can no longer be set to the aggressive stance,
+    #   which attacked every player and mob but the owner; existing ones drop
+    #   back to neutral. Wild ones are unaffected.
     patches = [
       ./luanti-draconis.patch
       ./luanti-draconis-mount.patch
+      ./luanti-draconis-stance.patch
     ];
     postPatch = ''
       # Mineclonia's per-player creative mode requires player names, not

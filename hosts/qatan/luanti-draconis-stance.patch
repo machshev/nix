@@ -1,0 +1,56 @@
+diff --git a/api/api.lua b/api/api.lua
+index c3b289a..6f39c38 100644
+--- a/api/api.lua
++++ b/api/api.lua
+@@ -1908,6 +1908,11 @@ function draconis.dragon_activate(self)
+ 	-- Tamed Data
+ 	self.owner = self:recall("owner") or false
+ 	self.stance = self:recall("stance") or "neutral"
++	-- Owned dragons can no longer be set to aggressive (it attacked every
++	-- player but the owner), so existing ones drop back to neutral.
++	if self.stance == "aggressive" then
++		self.stance = self:memorize("stance", "neutral")
++	end
+ 	self.order = self:recall("order") or "wander"
+ 	self.fly_allowed = self:recall("fly_allowed") or false
+ 	self.aux_setting = self:recall("aux_setting") or "toggle_view"
+@@ -1971,6 +1976,11 @@ function draconis.wyvern_activate(self)
+ 	self.rider = nil
+ 	self.owner = self:recall("owner") or false
+ 	self.stance = self:recall("stance") or "neutral"
++	-- Owned dragons can no longer be set to aggressive (it attacked every
++	-- player but the owner), so existing ones drop back to neutral.
++	if self.stance == "aggressive" then
++		self.stance = self:memorize("stance", "neutral")
++	end
+ 	self.order = self:recall("order") or "wander"
+ 	self.flight_allowed = self:recall("flight_allowed") or false
+ 	self.hunger = self:recall("hunger") or self.max_hunger
+diff --git a/api/forms.lua b/api/forms.lua
+index 90edfb6..2b6cf58 100644
+--- a/api/forms.lua
++++ b/api/forms.lua
+@@ -204,10 +204,8 @@ minetest.register_on_player_receive_fields(function(player, formname, fields)
+ 		if fields.btn_dragon_stance then
+ 			if not ent.object then return end
+ 			if ent.stance == "neutral" then
+-				ent.stance = ent:memorize("stance", "aggressive")
+-			elseif ent.stance == "aggressive" then
+ 				ent.stance = ent:memorize("stance", "passive")
+-			elseif ent.stance == "passive" then
++			else
+ 				ent.stance = ent:memorize("stance", "neutral")
+ 			end
+ 			ent:show_formspec(player)
+@@ -248,10 +246,8 @@ minetest.register_on_player_receive_fields(function(player, formname, fields)
+ 		if fields.btn_dragon_stance then
+ 			if not ent.object then return end
+ 			if ent.stance == "neutral" then
+-				ent.stance = ent:memorize("stance", "aggressive")
+-			elseif ent.stance == "aggressive" then
+ 				ent.stance = ent:memorize("stance", "passive")
+-			elseif ent.stance == "passive" then
++			else
+ 				ent.stance = ent:memorize("stance", "neutral")
+ 			end
+ 			ent:show_formspec(player)
