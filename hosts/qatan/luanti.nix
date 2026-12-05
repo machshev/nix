@@ -108,7 +108,7 @@
       substituteInPlace nodes.lua \
         --replace-fail '"default:steel_ingot"' '"mcl_core:iron_ingot"'
       substituteInPlace mod.conf \
-        --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces, mcl_damage,"
+        --replace-fail "optional_depends = default," "optional_depends = default, mcl_core, mcl_furnaces, mcl_damage, mcl_inventory,"
       # Luanti 5.18 refuses to re-register an item with its own registered
       # definition table, so override on_place instead.
       for element in fire ice; do
@@ -148,6 +148,10 @@
       # Owned dragons and wyverns respawn at their owner's bed instead of dying.
       cp ${./luanti-draconis-respawn.lua} respawn.lua
       echo 'dofile(minetest.get_modpath("draconis") .. "/respawn.lua")' >> init.lua
+      # A Dragons tab in the inventory to call dragons, send them home and set
+      # their home from anywhere.
+      cp ${./luanti-draconis-tab.lua} tab.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/tab.lua")' >> init.lua
     '';
   };
 
