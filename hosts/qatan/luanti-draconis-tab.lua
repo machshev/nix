@@ -6,10 +6,9 @@
 --   Set home here  make your current position the dragon's home
 --
 -- Everything comes from Draconis's dragon registry (draconis.dragons), which
--- holds each dragon's latest saved state whether or not it is loaded. An
--- unloaded dragon is moved the way the Dragonbinder does it: a copy is
--- spawned from the saved state and the old one is queued for removal when
--- its block next loads.
+-- holds each dragon's latest saved state whether or not it is loaded. A
+-- dragon is moved by spawning a fresh copy from that state, which makes
+-- every other copy stale (see copies.lua).
 
 if not minetest.global_exists("mcl_inventory")
 or not mcl_inventory.register_survival_inventory_tab then
@@ -40,13 +39,8 @@ local function loaded_dragons()
 	return loaded
 end
 
--- The saved state has no entity name, but eye colours are disjoint: ice
--- dragons have blue or purple eyes.
 local function kind_of(saved, ent)
-	if ent then return ent.name end
-	local eye = saved.perm_data and saved.perm_data.eye_color
-	return (eye == "blue" or eye == "purple")
-		and "draconis:ice_dragon" or "draconis:fire_dragon"
+	return ent and ent.name or draconis.dragon_kind(saved)
 end
 
 -- The player's dragons, sorted by name.
@@ -165,18 +159,7 @@ local function move_dragon(d, pos, order)
 	local saved = table.copy(d.saved)
 	saved.perm_data = saved.perm_data or {}
 	saved.perm_data.order = order
-	if d.ent then
-		if d.ent.rider then draconis.detach_player(d.ent, d.ent.rider) end
-		if d.ent.passenger then draconis.detach_player(d.ent, d.ent.passenger) end
-		d.ent.object:remove()
-	elseif d.data.last_pos then
-		d.data.removal_queue = d.data.removal_queue or {}
-		table.insert(d.data.removal_queue, d.data.last_pos)
-	end
-	minetest.load_area(vector.offset(pos, -16, -16, -16), vector.offset(pos, 16, 16, 16))
-	local obj = minetest.add_entity(pos, d.kind, minetest.serialize(saved))
-	draconis.force_storage_save = true
-	if not obj then
+	if not draconis.spawn_dragon_copy(d.id, d.kind, pos, saved) then
 		minetest.log("error", "[draconis tab] failed to move " .. d.kind .. " "
 			.. d.id .. "; staticdata: " .. minetest.serialize(saved))
 		return false

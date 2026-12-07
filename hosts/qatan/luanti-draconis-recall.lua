@@ -94,8 +94,8 @@ end)
 
 -- /recall_dragons teleports all of the caller's dragons to them, like using a
 -- linked Dragonbinder but without needing one (e.g. after losing it on death).
--- Unloaded dragons are respawned from their saved state and their old copy is
--- queued for removal when its block next loads, as the Dragonbinder does.
+-- Unloaded dragons are respawned from their saved state, which makes their
+-- old copy stale (see copies.lua).
 minetest.register_chatcommand("recall_dragons", {
 	description = "Teleport all of your dragons to you",
 	func = function(name)
@@ -113,16 +113,9 @@ minetest.register_chatcommand("recall_dragons", {
 				if ent then
 					ent.object:set_pos(pos)
 					count = count + 1
-				elseif data.staticdata and data.last_pos then
-					-- The saved state has no entity name, but eye colours are
-					-- disjoint: ice dragons have blue or purple eyes.
+				elseif data.staticdata then
 					local saved = minetest.deserialize(data.staticdata) or {}
-					local eye = saved.perm_data and saved.perm_data.eye_color
-					local mob = (eye == "blue" or eye == "purple")
-						and "draconis:ice_dragon" or "draconis:fire_dragon"
-					data.removal_queue = data.removal_queue or {}
-					table.insert(data.removal_queue, data.last_pos)
-					if minetest.add_entity(pos, mob, data.staticdata) then
+					if draconis.spawn_dragon_copy(id, draconis.dragon_kind(saved), pos, saved) then
 						count = count + 1
 					end
 				end

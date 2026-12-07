@@ -135,6 +135,15 @@
       	end
       end)
       EOF
+      # Each dragon exists once: moving one makes its other copies stale, and
+      # they remove themselves when loaded. The Dragonbinder's teleport goes
+      # through this too instead of Draconis's position-matched removal queue.
+      cp ${./luanti-draconis-copies.lua} copies.lua
+      echo 'dofile(minetest.get_modpath("draconis") .. "/copies.lua")' >> init.lua
+      substituteInPlace craftitems.lua \
+        --replace-fail 'table.insert(draconis.dragons[id].removal_queue, last_pos)' "" \
+        --replace-fail 'minetest.add_entity(player:get_pos(), mob, draconis.dragons[id].staticdata)' \
+          'draconis.spawn_dragon_copy(id, mob, player:get_pos(), draconis.dragons[id].staticdata)'
       # Owned dragons switch to follow mode when their owner dies and fly
       # back to the respawn point.
       cp ${./luanti-draconis-recall.lua} recall.lua
