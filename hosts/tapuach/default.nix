@@ -27,6 +27,11 @@
     sdr = true;
   };
 
+  # The Broadcom BCM20703 here (an Apple part) corrupts mSBC voice over USB
+  # ("corrupted SCO packet"), so a headset in headset mode, with its mic on,
+  # loses its audio. CVSD is narrower but works.
+  services.pipewire.wireplumber.extraConfig."10-bluetooth"."monitor.bluez.properties"."bluez5.enable-msbc" = lib.mkForce false;
+
   users.users.david = user-helpers.mkUserCfg {
     inherit pkgs;
     name = "david";
