@@ -19,6 +19,7 @@
       enable = true;
       steam.enable = true;
       midtownMadness2.enable = true;
+      qatanVoice.enable = true;
     };
     wireshark = true;
     niri.enable = true;

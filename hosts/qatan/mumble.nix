@@ -7,7 +7,7 @@
   # and the server password. For remote players, forward TCP and UDP 64738 on
   # the router as well.
   sops.secrets."mumble/password" = {
-    sopsFile = ./mumble-secrets.yaml;
+    sopsFile = ../../secrets/mumble.yaml;
     key = "password";
   };
   sops.templates."murmur.env" = {

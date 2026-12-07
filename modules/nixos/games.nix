@@ -19,6 +19,9 @@ with lib; {
     };
 
     machshev.games.midtownMadness2.enable = mkEnableOption "Midtown Madness 2 with Wine";
+
+    # The host must be a recipient of secrets/mumble.yaml (see .sops.yaml).
+    machshev.games.qatanVoice.enable = mkEnableOption "a ready-made Mumble entry for the qatan voice server";
   };
 
   config = lib.mkMerge [
@@ -42,6 +45,42 @@ with lib; {
         ];
         allowedTCPPorts = [47624];
         allowedUDPPorts = [47624];
+      };
+    })
+
+    (mkIf config.machshev.games.qatanVoice.enable {
+      # Shared voice chat password, so every player may read it.
+      sops.secrets."mumble/password" = {
+        sopsFile = ../../secrets/mumble.yaml;
+        key = "password";
+        mode = "0444";
+      };
+
+      # Add qatan to each user's Mumble server list, password included, so
+      # joining is a double-click. Mumble keeps its servers in SQLite and
+      # creates its tables with IF NOT EXISTS, so creating this one before
+      # Mumble's first run is safe. An existing entry gets the current
+      # password; anything else about it is left as the user set it.
+      systemd.user.services.mumble-qatan = {
+        description = "Add the qatan voice server to Mumble";
+        wantedBy = ["default.target"];
+        unitConfig.ConditionUser = "!@system";
+        serviceConfig.Type = "oneshot";
+        path = [pkgs.sqlite pkgs.gnused];
+        script = ''
+          dir="$HOME/.local/share/Mumble/Mumble"
+          mkdir -p "$dir"
+          q() { printf '%s' "$1" | sed "s/'/'''/g"; }
+          pw=$(q "$(cat ${config.sops.secrets."mumble/password".path})")
+          user=$(q "$USER")
+          sqlite3 -cmd '.timeout 10000' "$dir/mumble.sqlite" <<SQL
+          CREATE TABLE IF NOT EXISTS \`servers\` (\`id\` INTEGER PRIMARY KEY AUTOINCREMENT, \`name\` TEXT, \`hostname\` TEXT, \`port\` INTEGER DEFAULT 64738, \`username\` TEXT, \`password\` TEXT, \`url\` TEXT);
+          UPDATE servers SET password = '$pw' WHERE hostname = 'qatan.lan' AND port = 64738;
+          INSERT INTO servers (name, hostname, port, username, password)
+            SELECT 'Luanti', 'qatan.lan', 64738, '$user', '$pw'
+            WHERE NOT EXISTS (SELECT 1 FROM servers WHERE hostname = 'qatan.lan' AND port = 64738);
+          SQL
+        '';
       };
     })
 

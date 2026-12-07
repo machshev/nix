@@ -22,6 +22,7 @@
       enable = true;
       steam.enable = true;
       midtownMadness2.enable = true;
+      qatanVoice.enable = true;
     };
     sdr = true;
   };

@@ -5,6 +5,8 @@ server-keys:
   - &gadol age13uw9xtn9n4t3h9nas8jnfc9au304lpwdzrfjwwqc2gfqc4d68uyskcduc4
   - &qatan age12ryfv9a5lrz8lr2zazpwr9awlv0vqyhc6m94zn4rd0rzfhsg94aswav3r6
   - &avodah age10uwfuug58k8musw2v68rp344fxdmsh0klnvnj8dqgecgqyeykevsug7e5e
+  - &tapuach age1msk2u2ngl0r8qqdsm4j6549d00gd5ngdjzzp5l7aryxz65gj0qssn34m3c
+  - &hadasa age1gajsq8cfh6dfszksxqxdj7ttpdv5ts5rd0ca65z0qstpnh7prvhsqzfz4k
 
 creation_rules:
   - path_regex: hosts/gadol/*
@@ -27,6 +29,19 @@ creation_rules:
           - *david-yk1
           - *david-yk2
           - *avodah
+
+  # Password for the qatan Mumble server, shared by the server and the games
+  # hosts that pre-configure it (machshev.games.qatanVoice). Add a host here
+  # and recreate the file before enabling qatanVoice on it.
+  - path_regex: secrets/mumble\.yaml$
+    key_groups:
+      - age:
+          - *david-yk1
+          - *david-yk2
+          - *qatan
+          - *gadol
+          - *tapuach
+          - *hadasa
 
   - path_regex: secrets/*
     key_groups:

@@ -23,6 +23,7 @@
     games = {
       enable = true;
       midtownMadness2.enable = true;
+      qatanVoice.enable = true;
     };
   };
 
