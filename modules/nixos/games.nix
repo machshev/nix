@@ -110,6 +110,30 @@ with lib; {
         mindustry
       ];
 
+      # Mumble's PipeWire audio backend (its default when PipeWire runs) spins
+      # in a realtime audio thread until the kernel's RLIMIT_RTTIME SIGKILLs
+      # it, a second or so after it starts. Its PulseAudio backend, served by
+      # pipewire-pulse, works. Mumble only saves settings that differ from
+      # the default, so a missing audio system means PipeWire: fill that in
+      # at login, leaving any choice the user made alone.
+      systemd.user.services.mumble-audio-backend = {
+        description = "Point Mumble at its PulseAudio backend";
+        wantedBy = ["default.target"];
+        unitConfig.ConditionUser = "!@system";
+        serviceConfig.Type = "oneshot";
+        path = [pkgs.jq pkgs.coreutils pkgs.diffutils];
+        script = ''
+          f="$HOME/.config/Mumble/Mumble/mumble_settings.json"
+          mkdir -p "$(dirname "$f")"
+          [ -s "$f" ] || echo '{"settings_version": 1}' > "$f"
+          tmp=$(mktemp "$f.XXXXXX")
+          if jq '.audio.input_system //= "PulseAudio" | .audio.output_system //= "PulseAudio"' "$f" > "$tmp"; then
+            cmp -s "$f" "$tmp" || cat "$tmp" > "$f"
+          fi
+          rm -f "$tmp"
+        '';
+      };
+
       # Enable advanced drivers for Xbox-style controller profiles
       hardware.xpadneo.enable = true;
       hardware.uinput.enable = true;
