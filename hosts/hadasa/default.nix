@@ -26,6 +26,9 @@
     };
   };
 
+  # Voice chat for the Luanti server on qatan (see hosts/qatan/mumble.nix).
+  environment.systemPackages = [pkgs.mumble];
+
   users.users.david = user-helpers.mkUserCfg {
     inherit pkgs;
     name = "david";
