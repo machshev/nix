@@ -64,6 +64,8 @@ with lib; {
             '';
         }))
         luanti-client
+        # Voice chat for the Luanti server (see hosts/qatan/mumble.nix).
+        mumble
         supertux
         supertuxkart
         mindustry
