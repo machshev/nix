@@ -97,6 +97,36 @@ for _, name in ipairs(DRAGONS) do
 	end
 end
 
+-- Stale copies only remove themselves once their mapblock becomes active.
+-- To clear them out without anyone going there, list their mapblocks (block
+-- coordinates "x y z", one per line) in <world>/dragon_stale_blocks.txt: at
+-- startup those blocks are forceloaded for a minute and the file is renamed
+-- to .done.
+local STALE_LIST = minetest.get_worldpath() .. "/dragon_stale_blocks.txt"
+minetest.after(2, function()
+	local f = io.open(STALE_LIST)
+	if not f then return end
+	local blocks = {}
+	for line in f:lines() do
+		local x, y, z = line:match("^%s*(%-?%d+)%s+(%-?%d+)%s+(%-?%d+)%s*$")
+		if x then
+			local pos = vector.new(tonumber(x) * 16, tonumber(y) * 16, tonumber(z) * 16)
+			if minetest.forceload_block(pos, true) then
+				table.insert(blocks, pos)
+			end
+		end
+	end
+	f:close()
+	os.rename(STALE_LIST, STALE_LIST .. ".done")
+	minetest.log("action", ("[draconis] forceloading %d mapblocks to clear stale dragon copies")
+		:format(#blocks))
+	minetest.after(60, function()
+		for _, pos in ipairs(blocks) do
+			minetest.forceload_free_block(pos, true)
+		end
+	end)
+end)
+
 -- Give every owned dragon in the world a token, respawning it from its
 -- latest saved state where it was last seen. Dragons in a Dragonbinder are
 -- left alone: releasing one spawns it from the item.
