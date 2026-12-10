@@ -317,11 +317,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796700512,
-        "narHash": "sha256-YxWxZ15hJhj1SJYP35LGZGPxP5B8CK/zEbD99sfmId8=",
+        "lastModified": 1796895096,
+        "narHash": "sha256-+TEI4q4eB0dU2AvJumR67qZYo/hyJ8jOORjOYb3BDns=",
         "owner": "machshev",
         "repo": "haqor",
-        "rev": "a9dc8e2b173361b6927ee5b37e19c6b5783833b3",
+        "rev": "33d94ee05d603dd7776b490bb348d3fde0329a36",
         "type": "github"
       },
       "original": {
