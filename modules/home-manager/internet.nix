@@ -5,6 +5,15 @@
       Value = true;
       Status = "default";
     };
+    # Collect JS garbage sooner: run a GC when the heap reaches 1.2x (not
+    # 1.5x, or 3x for small heaps) of what survived the last one. Policies
+    # can't set javascript.* prefs, so these go through autoconfig; as
+    # defaults they can still be changed in about:config.
+    extraPrefs = ''
+      defaultPref("javascript.options.mem.gc_low_frequency_heap_growth", 120);
+      defaultPref("javascript.options.mem.gc_high_frequency_large_heap_growth", 120);
+      defaultPref("javascript.options.mem.gc_high_frequency_small_heap_growth", 150);
+    '';
   };
 
   # Start Firefox in its own systemd scope with a memory cap. Above MemoryHigh
