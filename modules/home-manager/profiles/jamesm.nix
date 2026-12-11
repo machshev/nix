@@ -31,6 +31,10 @@
   home.file = {
   };
 
+  # gh extensions, linked where gh looks for them. Not `programs.gh`, which
+  # would take over ~/.config/gh/config.yml.
+  xdg.dataFile."gh/extensions/gh-stack/gh-stack".source = "${pkgs.gh-stack}/bin/gh-stack";
+
   home.sessionVariables = {
     EDITOR = "nvim";
   };
