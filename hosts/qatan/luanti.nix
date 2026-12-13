@@ -17,6 +17,9 @@
       # now that skeletons are gone, and remove made-up animals (mooshrooms,
       # striders, hoglins, ...; see mcl_mobs.removed_mobs).
       ./luanti-mobs.patch
+      # Inventory tabs a player can't open (see access in
+      # register_survival_inventory_tab) no longer show their button.
+      ./luanti-inventory-tab-access.patch
     ];
     # Biomes from other mods (Everness) have no _mcl_palette_index, so this
     # returned nil. Sugar cane's on_construct then re-set itself with
@@ -193,6 +196,17 @@
       mkdir $out
       echo "name = recursion_guard" > $out/mod.conf
       cp ${./luanti-recursion-guard.lua} $out/init.lua
+    '';
+
+    # Admin-only "World settings" inventory tab (fall damage, keep inventory,
+    # mob damage) and 256-item stacks; see the Lua file.
+    world_settings = pkgs.runCommand "world_settings" {} ''
+      mkdir $out
+      cat > $out/mod.conf <<EOF
+      name = world_settings
+      depends = mcl_damage, mcl_inventory
+      EOF
+      cp ${./luanti-world-settings.lua} $out/init.lua
     '';
 
     # New biomes, blocks and items. Only affects newly generated chunks.

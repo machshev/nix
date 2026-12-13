@@ -1,0 +1,23 @@
+--- a/mods/HUD/mcl_inventory/survival.lua
++++ b/mods/HUD/mcl_inventory/survival.lua
+@@ -41,11 +41,17 @@
+ 	player_current_tab[player] = nil
+ end)
+ 
+-local function build_page(_, content, inventory, tabname)
++local function build_page(player, content, inventory, tabname)
+ 	local tab_buttons = "style_type[image;noclip=true]"
+ 
+-	if #mcl_inventory.registered_survival_inventory_tabs ~= 1 then
+-		for i, d in ipairs(mcl_inventory.registered_survival_inventory_tabs) do
++	-- Only draw buttons for tabs this player may open.
++	local tabs = {}
++	for _, d in ipairs(mcl_inventory.registered_survival_inventory_tabs) do
++		if d.access(player) then table.insert(tabs, d) end
++	end
++
++	if #tabs ~= 1 then
++		for i, d in ipairs(tabs) do
+ 			local btn_name = "tab_" .. d.id
+ 
+ 			tab_buttons = tab_buttons .. table.concat({
