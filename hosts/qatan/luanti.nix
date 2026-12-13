@@ -199,12 +199,12 @@
     '';
 
     # Admin-only "World settings" inventory tab (fall damage, keep inventory,
-    # mob damage) and 256-item stacks; see the Lua file.
+    # mob damage, weather) and 256-item stacks; see the Lua file.
     world_settings = pkgs.runCommand "world_settings" {} ''
       mkdir $out
       cat > $out/mod.conf <<EOF
       name = world_settings
-      depends = mcl_damage, mcl_inventory
+      depends = mcl_damage, mcl_inventory, mcl_weather
       EOF
       cp ${./luanti-world-settings.lua} $out/init.lua
     '';

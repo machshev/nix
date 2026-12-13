@@ -1,13 +1,25 @@
 -- A "World settings" tab in the survival inventory, for players with the
--- server privilege, to switch world rules on and off without commands.
+-- server privilege, to change world rules and weather without commands.
 -- Changes take effect at once, are announced in chat, and are kept in mod
 -- storage, so they survive restarts.
 --
+-- World rules:
 --   Fall damage      off: falling never hurts players
 --   Keep inventory   on: players keep items and XP when they die
 --                    (Mineclonia's mcl_keepInventory, read at each death)
 --   Mob damage       off: mobs (Mineclonia mobs, dragons, wyverns) can't
 --                    hurt players, including their arrows and fireballs
+--
+-- Weather (Mineclonia has clear, rain, which falls as snow in cold biomes,
+-- and thunderstorms):
+--   Weather changes  off: the current weather stays until changed here
+--                    (Mineclonia's mcl_doWeatherCycle, read at each change)
+--   Rain             off: never rains or snows
+--   Snow             off: cold places get rain instead of snow, and snow
+--                    no longer piles up
+--   Thunderstorms    off: no thunderstorms; rain instead, or clear skies
+--                    if rain is off too
+--   Buttons to switch to any enabled weather straight away.
 --
 -- It also raises the stack size of everything that stacks to 64 to 256.
 -- That can't be a toggle: item definitions are fixed once the server has
@@ -18,33 +30,83 @@ local storage = minetest.get_mod_storage()
 
 local STACK_MAX = 256
 
-local settings = {
+local fix_weather -- defined below
+
+local sections = {
 	{
-		key = "fall_damage",
-		label = "Fall damage",
-		help = "Players are hurt by falling.",
-		default = true,
+		title = "World rules",
+		settings = {
+			{
+				key = "fall_damage",
+				label = "Fall damage",
+				help = "Players are hurt by falling.",
+				default = true,
+			},
+			{
+				key = "keep_inventory",
+				label = "Keep inventory",
+				help = "Players keep their items and XP when they die.",
+				default = minetest.settings:get_bool("mcl_keepInventory", false),
+				apply = function(on)
+					minetest.settings:set_bool("mcl_keepInventory", on)
+				end,
+			},
+			{
+				key = "mob_damage",
+				label = "Mob damage",
+				help = "Mobs, dragons and wyverns can hurt players.",
+				default = true,
+			},
+		},
 	},
 	{
-		key = "keep_inventory",
-		label = "Keep inventory",
-		help = "Players keep their items and XP when they die.",
-		default = minetest.settings:get_bool("mcl_keepInventory", false),
-		apply = function(on)
-			minetest.settings:set_bool("mcl_keepInventory", on)
-		end,
-	},
-	{
-		key = "mob_damage",
-		label = "Mob damage",
-		help = "Mobs, dragons and wyverns can hurt players.",
-		default = true,
+		title = "Weather",
+		settings = {
+			{
+				key = "weather_cycle",
+				label = "Weather changes",
+				help = "The weather changes by itself every 10 minutes or more.",
+				default = minetest.settings:get_bool("mcl_doWeatherCycle", true),
+				apply = function(on)
+					minetest.settings:set_bool("mcl_doWeatherCycle", on)
+				end,
+			},
+			{
+				key = "rain",
+				label = "Rain",
+				help = "It can rain.",
+				default = true,
+				apply = function() fix_weather() end,
+			},
+			{
+				key = "snow",
+				label = "Snow",
+				help = "Rain falls as snow in cold places and piles up.",
+				default = true,
+				apply = function(on)
+					-- Drop snowflakes and the snow sky now; rain takes over
+					-- at the next weather step.
+					if not on and mcl_weather.snow then
+						mcl_weather.snow.clear()
+					end
+				end,
+			},
+			{
+				key = "thunder",
+				label = "Thunderstorms",
+				help = "Rain can turn into a thunderstorm, with lightning.",
+				default = true,
+				apply = function() fix_weather() end,
+			},
+		},
 	},
 }
 
 local by_key = {}
-for _, s in ipairs(settings) do
-	by_key[s.key] = s
+for _, sec in ipairs(sections) do
+	for _, s in ipairs(sec.settings) do
+		by_key[s.key] = s
+	end
 end
 
 local function get(key)
@@ -61,15 +123,11 @@ local function set(key, on)
 	if s.apply then s.apply(on) end
 end
 
-for _, s in ipairs(settings) do
-	if s.apply then s.apply(get(s.key)) end
-end
-
 local function is_admin(player)
 	return minetest.check_player_privs(player, {server = true})
 end
 
--- The damage rules. Modifiers see every hit on a player, whatever the path.
+-- Damage. Modifiers see every hit on a player, whatever the path.
 local function is_mob(obj)
 	if not obj or obj:is_player() then return false end
 	local ent = obj:get_luaentity()
@@ -87,6 +145,45 @@ mcl_damage.register_modifier(function(obj, damage, reason)
 	return damage
 end, -2000)
 
+-- Weather. Every change goes through mcl_weather.change_weather, so a
+-- disabled weather is swapped for the nearest enabled one there.
+local weather_names = {none = "clear", rain = "rain", thunder = "thunderstorm"}
+
+local function allowed_weather(w)
+	if w == "thunder" and not get("thunder") then
+		w = "rain"
+	end
+	if w == "rain" and not get("rain") then
+		w = "none"
+	end
+	return w
+end
+
+local change_weather = mcl_weather.change_weather
+function mcl_weather.change_weather(new_weather, explicit_end_time, changer_name)
+	return change_weather(allowed_weather(new_weather), explicit_end_time, changer_name)
+end
+
+-- Everything snowy (snowflakes, snow piling up, powder snow in cauldrons)
+-- asks mcl_weather.has_snow; with snow off, cold places get rain instead.
+local has_snow = mcl_weather.has_snow
+function mcl_weather.has_snow(pos)
+	return get("snow") and has_snow(pos)
+end
+
+-- Leave a weather that was just disabled.
+function fix_weather()
+	local now = mcl_weather.state
+	if allowed_weather(now) ~= now then
+		mcl_weather.change_weather(now, nil, "world_settings")
+	end
+end
+
+for _, s in pairs(by_key) do
+	if s.apply then s.apply(get(s.key)) end
+end
+
+-- Stack sizes.
 minetest.register_on_mods_loaded(function()
 	for name, def in pairs(minetest.registered_items) do
 		if def.stack_max == 64 then
@@ -96,24 +193,58 @@ minetest.register_on_mods_loaded(function()
 end)
 
 -- The tab.
-local ROW_H = 1.3
+local ROW_H = 1.0
+
+local function setting_row(s, y)
+	local on = get(s.key)
+	return table.concat({
+		("box[0.3,%s;11.1,%s;#00000030]"):format(y, ROW_H - 0.1),
+		("label[0.5,%s;%s]"):format(y + 0.28, F(s.label)),
+		("label[0.5,%s;%s]"):format(y + 0.68, F(s.help)),
+		("style[toggle_%s;bgcolor=%s]"):format(s.key, on and "#3a9a3a" or "#9a3a3a"),
+		("button[9.0,%s;2.2,0.6;toggle_%s;%s]"):format(y + 0.15, s.key, on and "On" or "Off"),
+	})
+end
+
+local function weather_status()
+	local now = weather_names[mcl_weather.state] or mcl_weather.state
+	local text = "Now: " .. now:sub(1, 1):upper() .. now:sub(2)
+	if not get("weather_cycle") then
+		return text .. ", until changed here"
+	end
+	local left = (mcl_weather.end_time or 0) - minetest.get_gametime()
+	if left > 0 then
+		return text .. (", changes in about %d min"):format(math.max(1, math.floor(left / 60 + 0.5)))
+	end
+	return text
+end
 
 local function build(player)
-	local form = {
-		"label[0.4,0.5;" .. F("World settings (admins only)") .. "]",
-	}
-	for i, s in ipairs(settings) do
-		local y = 1 + (i - 1) * ROW_H
-		local on = get(s.key)
-		table.insert(form, table.concat({
-			("box[0.3,%s;11.1,%s;#00000030]"):format(y, ROW_H - 0.15),
-			("label[0.5,%s;%s]"):format(y + 0.35, F(s.label)),
-			("label[0.5,%s;%s]"):format(y + 0.8, F(s.help)),
-			("style[toggle_%s;bgcolor=%s]"):format(s.key, on and "#3a9a3a" or "#9a3a3a"),
-			("button[9.0,%s;2.2,0.7;toggle_%s;%s]"):format(y + 0.22, s.key, on and "On" or "Off"),
-		}))
+	local form = {}
+	local y = 0.5
+	for _, sec in ipairs(sections) do
+		table.insert(form, ("label[0.4,%s;%s]"):format(y, F(sec.title)))
+		y = y + 0.4
+		for _, s in ipairs(sec.settings) do
+			table.insert(form, setting_row(s, y))
+			y = y + ROW_H
+		end
+		y = y + 0.4
 	end
-	local y = 1 + #settings * ROW_H + 0.2
+	-- Weather jump buttons, for enabled weathers only.
+	y = y - 0.2
+	table.insert(form, ("label[0.5,%s;%s]"):format(y, F(weather_status())))
+	y = y + 0.4
+	local x = 0.5
+	for _, w in ipairs({"none", "rain", "thunder"}) do
+		if allowed_weather(w) == w then
+			local label = weather_names[w]
+			table.insert(form, ("button[%s,%s;2.4,0.65;weather_%s;%s]")
+				:format(x, y, w, F(label:sub(1, 1):upper() .. label:sub(2))))
+			x = x + 2.6
+		end
+	end
+	y = y + 1.1
 	table.insert(form, ("label[0.5,%s;%s]"):format(y,
 		F("Items that stacked to 64 now stack to " .. STACK_MAX .. ".")))
 	return table.concat(form)
@@ -132,6 +263,7 @@ mcl_inventory.register_survival_inventory_tab({
 		for field in pairs(fields) do
 			local key = field:match("^toggle_(.+)$")
 			local s = key and by_key[key]
+			local w = field:match("^weather_(.+)$")
 			if s then
 				local on = not get(key)
 				set(key, on)
@@ -139,6 +271,14 @@ mcl_inventory.register_survival_inventory_tab({
 					:format(name, s.label, on and "on" or "off"))
 				minetest.chat_send_all(("%s turned %s %s.")
 					:format(name, s.label:lower(), on and "on" or "off"))
+				mcl_inventory.update_inventory(player)
+				return
+			elseif w and weather_names[w] and allowed_weather(w) == w then
+				mcl_weather.change_weather(w, nil, name)
+				minetest.log("action", ("[world_settings] %s changed the weather to %s")
+					:format(name, weather_names[w]))
+				minetest.chat_send_all(("%s changed the weather to %s.")
+					:format(name, weather_names[w]))
 				mcl_inventory.update_inventory(player)
 				return
 			end
