@@ -230,6 +230,8 @@
       optional_depends = mcl_panes, mcl_stairs
       EOF
       cp ${./luanti-building-wand.lua} $out/init.lua
+      mkdir $out/textures
+      cp ${./luanti-building-wand.png} $out/textures/building_wand_wand.png
     '';
 
     # New biomes, blocks and items. Only affects newly generated chunks.

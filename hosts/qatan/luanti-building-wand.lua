@@ -17,12 +17,14 @@
 --   Window glass  right-click a block at the edge of a hole in a wall to
 --                 fill the hole with glass panes (or glass blocks)
 --   Extend        right-click a block face to add a layer on every
---                 matching block joined to it across the face; sneak to
---                 extend one line only
+--                 matching block joined to it across the face, Layers
+--                 deep; sneak to extend one line only
 --
 -- Blocks come from your inventory (unless in creative), only into empty
 -- space (air, water, grass, ...), never into protected areas or players.
--- "Undo last build" takes back your last build and returns its blocks.
+-- Left-click with the wand (or "Undo last build" in the tab) takes back
+-- your last build: what was there before comes back and the blocks return
+-- to your inventory. The last 10 builds can be undone, across restarts.
 -- Only building blocks, fences, walls, panes and wool are used.
 --
 --   .  .  diamond
@@ -33,7 +35,7 @@ local F = minetest.formspec_escape
 
 local USES = 2048        -- blocks placed before the wand wears out
 local MAX_BLOCKS = 1024  -- per build
-local EXTEND_MAX = 64
+local EXTEND_MAX = 64   -- face blocks per click (times Layers)
 local GLAZE_MAX = 32     -- largest hole Window glass fills
 
 ------------------------------------------------------------------ blocks --
@@ -139,8 +141,8 @@ local MODES = {
 		help = "Walls H high with a roof, a doorway and windows."},
 	{key = "glaze", label = "Window glass", sizes = {},
 		help = "Right-click the edge of a hole in a wall to glaze it."},
-	{key = "extend", label = "Extend", sizes = {},
-		help = "Right-click a block face to add a layer to it. Sneak: one line."},
+	{key = "extend", label = "Extend", sizes = {"d"},
+		help = "Right-click a block face to add layers to it. Sneak: one line."},
 }
 local MODE = {}
 for _, m in ipairs(MODES) do MODE[m.key] = m end
@@ -149,6 +151,7 @@ local SIZE = {
 	w = {label = "Width", min = 1, max = 32, default = 5},
 	l = {label = "Length", min = 1, max = 32, default = 9},
 	h = {label = "Height", min = 1, max = 32, default = 4},
+	d = {label = "Layers", min = 1, max = 16, default = 1},
 }
 local MIN = {tower = {w = 3, h = 3}, room = {w = 3, l = 3, h = 3}, rampart = {h = 2}}
 
@@ -326,7 +329,28 @@ local function axes(player)
 	return fwd, vector.new(fwd.z, 0, -fwd.x)
 end
 
-local last_build = {} -- player name -> {{pos, name}, ...}
+-- Undo history: each player's last UNDO_DEPTH builds, newest last, kept in
+-- mod storage so a restart doesn't lose them. A build is
+--   {paid = bool, cells = {{h = hash, n = name, o = old name, o2 = old param2}}}
+local UNDO_DEPTH = 10
+local storage = minetest.get_mod_storage()
+
+local function get_history(name)
+	return minetest.deserialize(storage:get_string("undo:" .. name)) or {}
+end
+
+local function set_history(name, history)
+	storage:set_string("undo:" .. name, #history > 0 and minetest.serialize(history) or "")
+end
+
+local function has_history(name)
+	return storage:get_string("undo:" .. name) ~= ""
+end
+
+-- Panes swap between their flat and joined-up nodes as neighbours change.
+local function same_block(a, b)
+	return a == b or (a:gsub("_flat", "") == b:gsub("_flat", ""))
+end
 
 -- Place {pos, name, param2} cells, take the blocks from the inventory,
 -- wear the wand and remember the build for undo.
@@ -336,10 +360,12 @@ local function place(player, itemstack, cells)
 	local needed = {}
 	for _, c in ipairs(cells) do needed[c.name] = (needed[c.name] or 0) + 1 end
 
-	local undo = {}
+	local build = {paid = not creative, cells = {}}
 	for _, c in ipairs(cells) do
+		local old = minetest.get_node(c.pos)
 		minetest.set_node(c.pos, {name = c.name, param2 = c.param2 or 0})
-		table.insert(undo, {pos = c.pos, name = c.name})
+		table.insert(build.cells, {h = minetest.hash_node_position(c.pos),
+			n = c.name, o = old.name, o2 = old.param2})
 		-- Same wording as the engine, so tools that scan the log for
 		-- player building (see dragon_nest_backfill) still see these.
 		minetest.log("action", ("%s places node %s at %s"):format(
@@ -349,7 +375,10 @@ local function place(player, itemstack, cells)
 		minetest.check_for_falling(c.pos)
 		if is_pane_item(c.name) and mcl_panes then mcl_panes.update_pane(c.pos) end
 	end
-	last_build[name] = undo
+	local history = get_history(name)
+	table.insert(history, build)
+	while #history > UNDO_DEPTH do table.remove(history, 1) end
+	set_history(name, history)
 
 	local sounds = minetest.registered_nodes[cells[1].name].sounds
 	if sounds and sounds.place then
@@ -370,35 +399,58 @@ local function place(player, itemstack, cells)
 	return itemstack
 end
 
+-- Take back the newest build: every block of it that's still there goes
+-- back to what was there before (air, water, grass, ...), and the blocks
+-- go back to the inventory if they were paid for.
 local function undo_last(player)
 	local name = player:get_player_name()
-	local build = last_build[name]
+	local history = get_history(name)
+	local build = table.remove(history)
 	if not build then return "Nothing to undo." end
-	local returned = {}
-	for _, c in ipairs(build) do
-		if minetest.get_node(c.pos).name == c.name
-		and not minetest.is_protected(c.pos, name) then
-			minetest.remove_node(c.pos)
-			returned[c.name] = (returned[c.name] or 0) + 1
+	local returned, total, skipped = {}, 0, 0
+	for _, c in ipairs(build.cells) do
+		local pos = minetest.get_position_from_hash(c.h)
+		local now = minetest.get_node(pos)
+		if now.name == "ignore" then
+			minetest.load_area(pos)
+			now = minetest.get_node(pos)
+		end
+		if same_block(now.name, c.n) and not minetest.is_protected(pos, name) then
+			minetest.set_node(pos, {name = c.o or "air", param2 = c.o2 or 0})
+			returned[c.n] = (returned[c.n] or 0) + 1
+			total = total + 1
 			minetest.log("action", ("%s digs %s at %s (building wand undo)"):format(
-				name, c.name, minetest.pos_to_string(c.pos)))
+				name, now.name, minetest.pos_to_string(pos)))
+		else
+			skipped = skipped + 1
 		end
 	end
-	for _, c in ipairs(build) do
-		if mcl_panes then mcl_panes.update_pane(c.pos) end
-		minetest.check_for_falling(c.pos)
+	for _, c in ipairs(build.cells) do
+		local pos = minetest.get_position_from_hash(c.h)
+		if mcl_panes then
+			for _, d in ipairs({vector.new(1, 0, 0), vector.new(-1, 0, 0),
+					vector.new(0, 0, 1), vector.new(0, 0, -1)}) do
+				mcl_panes.update_pane(vector.add(pos, d))
+			end
+		end
+		minetest.check_for_falling(pos)
 	end
-	last_build[name] = nil
-	if not minetest.is_creative_enabled(name) then
+	set_history(name, history)
+	if build.paid then
 		local inv = player:get_inventory()
 		for item, n in pairs(returned) do
 			local left = inv:add_item("main", ItemStack(item .. " " .. n))
 			if not left:is_empty() then minetest.add_item(player:get_pos(), left) end
 		end
 	end
-	local total = 0
-	for _, n in pairs(returned) do total = total + n end
-	return ("Took back %d blocks."):format(total)
+	local msg = ("Undone: took back %d blocks."):format(total)
+	if skipped > 0 then
+		msg = msg .. (" %d had already been changed and were left alone."):format(skipped)
+	end
+	if #history > 0 then
+		msg = msg .. (" %d more to undo."):format(#history)
+	end
+	return msg
 end
 
 ----------------------------------------------------------------- actions --
@@ -488,7 +540,8 @@ local function extend(itemstack, player, pointed_thing)
 	if not can_copy(node.name) then
 		return itemstack, "The building wand can't copy this block."
 	end
-	local limit = EXTEND_MAX
+	local layers = get_conf(player).d
+	local limit = math.min(EXTEND_MAX * layers, MAX_BLOCKS)
 	if not minetest.is_creative_enabled(name) then
 		limit = math.min(limit, inv_counts(player)[node.name] or 0)
 		if limit == 0 then
@@ -506,13 +559,14 @@ local function extend(itemstack, player, pointed_thing)
 	end
 	local blocked = player_cells()
 	local seen = {[minetest.hash_node_position(under)] = true}
-	local queue, cells, i = {under}, {}, 1
-	while queue[i] and #cells < limit do
+	-- The face: up to EXTEND_MAX matching blocks with room in front.
+	local queue, fronts, i = {under}, {}, 1
+	while queue[i] and #fronts < EXTEND_MAX do
 		local p = queue[i]
 		i = i + 1
 		local front = vector.add(p, normal)
 		if can_place(front, name, blocked) then
-			table.insert(cells, {pos = front, name = node.name, param2 = node.param2})
+			table.insert(fronts, front)
 			for _, d in ipairs(dirs) do
 				local q = vector.add(p, d)
 				local h = minetest.hash_node_position(q)
@@ -522,6 +576,22 @@ local function extend(itemstack, player, pointed_thing)
 					if qn.name == node.name and qn.param2 == node.param2 then
 						table.insert(queue, q)
 					end
+				end
+			end
+		end
+	end
+	-- Then outwards a layer at a time, so running short of blocks leaves
+	-- whole inner layers. A column stops at the first thing in its way.
+	local cells, open = {}, {}
+	for j = 1, #fronts do open[j] = true end
+	for k = 0, layers - 1 do
+		for j, front in ipairs(fronts) do
+			if open[j] and #cells < limit then
+				local pos = vector.add(front, vector.multiply(normal, k))
+				if k == 0 or can_place(pos, name, blocked) then
+					table.insert(cells, {pos = pos, name = node.name, param2 = node.param2})
+				else
+					open[j] = false
 				end
 			end
 		end
@@ -599,14 +669,22 @@ end
 
 minetest.register_tool("building_wand:wand", {
 	description = "Building Wand",
-	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground",
+	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground.\nLeft-click to undo your last build.",
 	_doc_items_longdesc = "Builds pavements, walls, ramparts, staircases, towers and rooms from blocks in your inventory. Choose what to build in the Building tab of your inventory.",
-	inventory_image = "default_stick.png^[colorize:#7a4fd0:120",
-	wield_image = "default_stick.png^[colorize:#7a4fd0:120",
+	inventory_image = "building_wand_wand.png",
+	wield_image = "building_wand_wand.png",
 	stack_max = 1,
 	groups = {tool = 1},
 	on_place = use,
 	on_secondary_use = function(itemstack) return itemstack end,
+	-- Left-click: undo. The wand never digs.
+	on_use = function(itemstack, player)
+		if player and player:is_player() then
+			minetest.chat_send_player(player:get_player_name(), undo_last(player))
+			mcl_inventory.update_inventory(player)
+		end
+		return itemstack
+	end,
 })
 
 minetest.register_craft({
@@ -668,11 +746,22 @@ local function build_tab(player)
 	end
 	table.insert(form, "label[0.4,2.65;" .. F(mode.help) .. "]")
 
-	if conf.mode == "glaze" or conf.mode == "extend" then
-		local hint = conf.mode == "glaze"
-			and "Uses glass panes if you have enough, otherwise glass blocks."
-			or "Uses the block you click, up to 64 at a time."
-		table.insert(form, "label[0.4,3.2;" .. F(hint) .. "]")
+	local function size_fields(y)
+		local x = 0.4
+		for _, k in ipairs(mode.sizes) do
+			table.insert(form, ("field[%s,%s;2.0,0.7;%s;%s;%d]"):format(x, y, k, F(SIZE[k].label), conf[k]))
+			table.insert(form, ("field_close_on_enter[%s;false]"):format(k))
+			x = x + 2.3
+		end
+		table.insert(form, ("button[%s,%s;1.6,0.7;set_size;%s]"):format(x, y, F("Set")))
+	end
+
+	if conf.mode == "glaze" then
+		table.insert(form, "label[0.4,3.2;" .. F("Uses glass panes if you have enough, otherwise glass blocks.") .. "]")
+	elseif conf.mode == "extend" then
+		table.insert(form, "label[0.4,3.2;" .. F("Uses the block you click. Layers: how many blocks out from the face.") .. "]")
+		size_fields(3.85)
+		table.insert(form, "label[0.4,5.0;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
 	else
 		table.insert(form, "label[0.4,3.2;" .. F("Build with (blocks in your inventory):") .. "]")
 		local mats = materials_of(player)
@@ -688,18 +777,13 @@ local function build_tab(player)
 			end
 			table.insert(form, ("item_image_button[%s,%s;1,1;%s;mat_%d;]"):format(x, y, item, i))
 		end
-		local x = 0.4
-		for _, k in ipairs(mode.sizes) do
-			table.insert(form, ("field[%s,6.15;2.0,0.7;%s;%s;%d]"):format(x, k, F(SIZE[k].label), conf[k]))
-			table.insert(form, ("field_close_on_enter[%s;false]"):format(k))
-			x = x + 2.3
-		end
-		table.insert(form, ("button[%s,6.15;1.6,0.7;set_size;%s]"):format(x, F("Set")))
+		size_fields(6.15)
 		table.insert(form, "label[0.4,7.3;" .. F(summary(player, conf)) .. "]")
 		table.insert(form, "label[0.4,7.8;" .. F("Right-click the ground with the wand: it's built from there, away from you.") .. "]")
 	end
-	if last_build[player:get_player_name()] then
+	if has_history(player:get_player_name()) then
 		table.insert(form, "button[0.4,8.7;3.5,0.7;undo;" .. F("Undo last build") .. "]")
+		table.insert(form, "label[4.2,9.05;" .. F("(or left-click with the wand)") .. "]")
 	end
 	return table.concat(form)
 end
