@@ -97,6 +97,11 @@
         --replace-fail 'minetest.is_creative_enabled(player)' 'minetest.is_creative_enabled(player:get_player_name())'
       substituteInPlace craftitems.lua \
         --replace-fail 'minetest.is_creative_enabled(clicker)' 'minetest.is_creative_enabled(clicker:get_player_name())'
+      # The Customize button (wing/eye/body colour) was only shown when the
+      # owner had draconis_admin. The form only opens for the owner, so show
+      # it to every owner.
+      substituteInPlace api/forms.lua \
+        --replace-fail 'if minetest.check_player_privs(self.owner, {draconis_admin = true}) then' 'do'
       substituteInPlace init.lua craftitems.lua \
         --replace-fail '"default:ice"' '"mcl_core:ice"'
       substituteInPlace init.lua craftitems.lua mapgen.lua \
