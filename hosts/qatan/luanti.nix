@@ -220,13 +220,14 @@
       cp ${./luanti-wingsuit.lua} $out/init.lua
     '';
 
-    # Building Wand: extend a face of blocks up to 64 at a time; see the Lua
-    # file.
+    # Building Wand and its Building inventory tab: pavements, walls,
+    # ramparts, staircases, towers and rooms; see the Lua file.
     building_wand = pkgs.runCommand "building_wand" {} ''
       mkdir $out
       cat > $out/mod.conf <<EOF
       name = building_wand
-      depends = mcl_core, mcl_util
+      depends = mcl_core, mcl_util, mcl_inventory
+      optional_depends = mcl_panes, mcl_stairs
       EOF
       cp ${./luanti-building-wand.lua} $out/init.lua
     '';
