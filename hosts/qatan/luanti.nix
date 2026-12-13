@@ -220,6 +220,17 @@
       cp ${./luanti-wingsuit.lua} $out/init.lua
     '';
 
+    # Building Wand: extend a face of blocks up to 64 at a time; see the Lua
+    # file.
+    building_wand = pkgs.runCommand "building_wand" {} ''
+      mkdir $out
+      cat > $out/mod.conf <<EOF
+      name = building_wand
+      depends = mcl_core, mcl_util
+      EOF
+      cp ${./luanti-building-wand.lua} $out/init.lua
+    '';
+
     # New biomes, blocks and items. Only affects newly generated chunks.
     everness = contentdb {
       file = "86b30e742e"; # 3.4.8
