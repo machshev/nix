@@ -209,6 +209,17 @@
       cp ${./luanti-world-settings.lua} $out/init.lua
     '';
 
+    # Craftable elytra, renamed Wingsuit and repaired with leather; see the
+    # Lua file.
+    wingsuit = pkgs.runCommand "wingsuit" {} ''
+      mkdir $out
+      cat > $out/mod.conf <<EOF
+      name = wingsuit
+      depends = mcl_armor, mcl_enchanting, mcl_mobitems, mcl_core
+      EOF
+      cp ${./luanti-wingsuit.lua} $out/init.lua
+    '';
+
     # New biomes, blocks and items. Only affects newly generated chunks.
     everness = contentdb {
       file = "86b30e742e"; # 3.4.8
