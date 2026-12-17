@@ -137,13 +137,13 @@
           pos = "0 0";
         };
 
-        "LG Electronics LG HDR 4K 0x00018916" = {
-          scale = "1.7";
-        };
-
         "Dell Inc. DELL P3421W 4KF6TR3" = {
           scale = "1.1";
           pos = "-1300 -200";
+        };
+
+        "*" = {
+          scale = "1.7";
         };
       };
 
