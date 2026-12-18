@@ -936,15 +936,38 @@ end
 terrain["mcl_deepslate:deepslate"] = true
 terrain["mcl_deepslate:tuff"] = true
 
--- Limit automatic harvesting to ordinary ores from the installed mods.
-local function is_ore(name)
+-- Mapgen also uses register_ore for liquids, infested blocks and other
+-- terrain. Only admit known ore families and their registered aliases.
+local function ore_name(name)
 	return name:match("^mcl_core:stone_with_") or name:match("^mcl_deepslate:deepslate_with_")
 		or name == "mcl_copper:stone_with_copper" or name == "mcl_nether:quartz_ore"
-		or name == "everness:quartz_ore"
+		or name == "everness:quartz_ore" or name == "everness:stone_with_pyrite"
+		or name:match("^everness:.*_with_coal$")
 		or name == "mcl_blackstone:nether_gold" or name == "mcl_nether:ancient_debris"
+		or name == "mcl_blackstone:blackstone_gilded"
 		or name:match("^industrialtest:stone_with_") or name:match("^industrialtest:deepslate_with_")
 		or name:match("^elepower_dynamics:stone_with_") or name == "elepower_nuclear:stone_with_uranium"
 end
+
+local ores = {}
+minetest.register_on_mods_loaded(function()
+	-- Elepower's stone_with_silver is stored as moreores:mineral_silver.
+	for alias, target in pairs(minetest.registered_aliases) do
+		if ore_name(alias) and minetest.get_item_group(target, "pickaxey") > 0 then
+			ores[target] = true
+		end
+	end
+	for name, def in pairs(minetest.registered_nodes) do
+		if ore_name(name) then
+			ores[name] = true
+		elseif not ores[name] and (def.groups.pickaxey or 0) > 0
+				and (name:match("_ore$") or item_desc(name):match(" Ore$")) then
+			-- Display names are useful for spotting additions, never for
+			-- authorising removal of an unknown node.
+			minetest.log("warning", "[building_wand] Check excavation support for " .. name)
+		end
+	end
+end)
 
 -- get_list returns copies. Spend durability on those copies while planning,
 -- committing only the used slots once the whole excavation passes validation.
@@ -1118,7 +1141,7 @@ local function excavate(wand, player, pointed, c)
 		local wall = cell.kind == "glass"
 		local water = minetest.get_item_group(old, "water") > 0
 			and minetest.registered_nodes[old].liquidtype ~= "none"
-		local ore = is_ore(old)
+		local ore = ores[old]
 		local pick = ore and pick_for(picks, old)
 		if ore and not creative and not pick then
 			if sea then return wand, "Need a suitable pickaxe for " .. item_desc(old) .. " at " .. at end
