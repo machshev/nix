@@ -930,7 +930,7 @@ end
 local GLASS = "mcl_core:glass"
 local terrain = {}
 for _, rock in ipairs({"stone", "granite", "andesite", "diorite", "sandstone",
-		"dirt", "dirt_with_grass", "sand", "gravel", "redsand", "redsandstone"}) do
+		"dirt", "dirt_with_grass", "clay", "sand", "gravel", "redsand", "redsandstone"}) do
 	terrain["mcl_core:" .. rock] = true
 end
 terrain["mcl_deepslate:deepslate"] = true
