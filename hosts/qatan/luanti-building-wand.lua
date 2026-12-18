@@ -13,7 +13,13 @@
 --                 battlements
 --   Room          W x L walls H high with a roof, a doorway and windows:
 --                 glass panes if you have them, else glass blocks, else
---                 holes
+--                 holes. Optional wall torches and flat or pitched roof
+--   Roof          gable or hip, scaled to the footprint
+--   Spiral        3 x 3 staircase with clockwise or anticlockwise turns
+--   Dock          straight or T-shaped pier with piles down into water
+--   Walkway       raised deck on stilts, optionally with rails
+--   Street light  single or twin torch post
+--   Fire pit      lit campfire with a square or open-corner surround
 --   Window glass  right-click a block at the edge of a hole in a wall to
 --                 fill the hole with glass panes (or glass blocks)
 --   Extend        right-click a block face to add a layer on every
@@ -25,7 +31,7 @@
 -- Left-click with the wand (or "Undo last build" in the tab) takes back
 -- your last build: what was there before comes back and the blocks return
 -- to your inventory. The last 10 builds can be undone, across restarts.
--- Only building blocks, fences, walls, panes and wool are used.
+-- Torches and campfires are only used in dedicated lighting positions.
 --
 --   .  .  diamond
 --   .  stick  .
@@ -33,6 +39,8 @@
 
 local F = minetest.formspec_escape
 
+local TORCH = "mcl_torches:torch"
+local FIRE = "mcl_campfires:campfire_lit"
 local USES = 2048        -- blocks placed before the wand wears out
 local MAX_BLOCKS = 1024  -- per build
 local EXTEND_MAX = 64   -- face blocks per click (times Layers)
@@ -138,7 +146,20 @@ local MODES = {
 	{key = "tower", label = "Tower", sizes = {"w", "h"},
 		help = "A hollow W x W tower, H high, with a doorway and battlements."},
 	{key = "room", label = "Room", sizes = {"w", "l", "h"},
-		help = "Walls H high with a roof, a doorway and windows."},
+		styles = {"Flat", "Gable", "Hip"},
+		help = "Door, windows and wall torches if available."},
+	{key = "roof", label = "Roof", sizes = {"w", "l"}, styles = {"Gable", "Hip"},
+		help = "Click the near wall centre. Pitch follows the footprint."},
+	{key = "spiral", label = "Spiral", sizes = {"h"}, styles = {"Right", "Left"},
+		help = "3 x 3 spiral with four steps per turn. Start at the near centre."},
+	{key = "dock", label = "Dock", sizes = {"w", "l", "h"}, styles = {"Pier", "T-pier"},
+		help = "Deck at click level. Height limits pile depth below it."},
+	{key = "walkway", label = "Walkway", sizes = {"w", "l", "h"}, styles = {"Railed", "Open"},
+		help = "Deck raised above the ground on pairs of stilts."},
+	{key = "lamp", label = "Street light", sizes = {"h"}, styles = {"Single", "Twin"},
+		help = "A post topped with one or two torches."},
+	{key = "pit", label = "Fire pit", sizes = {}, styles = {"Square", "Cross"},
+		help = "A 3 x 3 surround with a lit campfire in the middle."},
 	{key = "glaze", label = "Window glass", sizes = {},
 		help = "Right-click the edge of a hole in a wall to glaze it."},
 	{key = "extend", label = "Extend", sizes = {"d"},
@@ -153,7 +174,8 @@ local SIZE = {
 	h = {label = "Height", min = 1, max = 32, default = 4},
 	d = {label = "Layers", min = 1, max = 16, default = 1},
 }
-local MIN = {tower = {w = 3, h = 3}, room = {w = 3, l = 3, h = 3}, rampart = {h = 2}}
+local MIN = {dock = {w = 3, l = 3}, walkway = {w = 3}, roof = {w = 3, l = 3},
+	tower = {w = 3, h = 3}, room = {w = 3, l = 3, h = 3}, rampart = {h = 2}}
 
 local function get_conf(player)
 	local meta = player:get_meta()
@@ -162,6 +184,11 @@ local function get_conf(player)
 		mode = MODE[mode] and mode or "wall",
 		material = meta:get_string("building_wand:material"),
 	}
+	local styles = MODE[conf.mode].styles
+	if styles then
+		conf.style_index = math.max(1, math.min(#styles, meta:get_int("building_wand:style_" .. conf.mode)))
+		conf.style = styles[conf.style_index]
+	end
 	for k, s in pairs(SIZE) do
 		local v = meta:get_int("building_wand:" .. k)
 		conf[k] = v > 0 and v or s.default
@@ -187,7 +214,7 @@ end
 ------------------------------------------------------------------- plans --
 
 -- A plan is a list of {f, r, u, kind}: f forwards from where you click,
--- r to your right, u up. Kinds: block, stair, window.
+-- r to your right, u up. Optional df/dr give facing or support direction.
 
 local function across(n)
 	local lo = -math.floor((n - 1) / 2)
@@ -265,6 +292,108 @@ function plans.tower(c)
 	return p
 end
 
+-- Direction is expressed in the same local axes as the plan.
+local function facing(p, f, r, u, kind, df, dr)
+	add(p, f, r, u, kind)
+	p[#p].df, p[#p].dr = df, dr
+end
+
+-- One stair per side, with a level landing to turn each corner.
+function plans.spiral(c)
+	local p = {}
+	local side = c.style == "Left" and -1 or 1
+	local path = {{0, 0}, {0, side}, {1, side}, {2, side},
+		{2, 0}, {2, -side}, {1, -side}, {0, -side}}
+	for u = 0, c.h - 1 do
+		local i = (u % 4) * 2 + 1
+		local a, b = path[i], path[i + 1]
+		facing(p, a[1], a[2], u, "stair", b[1] - a[1], b[2] - a[2])
+		add(p, b[1], b[2], u)
+		add(p, 1, 0, u)
+	end
+	return p
+end
+
+local function roof(p, c, base)
+	local lo, hi = across(c.w)
+	for f = 0, c.l - 1 do
+		for r = lo, hi do
+			local side, end_dist = math.min(r - lo, hi - r), math.min(f, c.l - 1 - f)
+			local hip = c.style == "Hip"
+			local rise = hip and math.min(side, end_dist) or side
+			if not hip and end_dist == 0 then
+				for u = 0, rise - 1 do add(p, f, r, base + u) end
+			end
+			local df, dr = 0, 0
+			if not hip or side < end_dist then
+				if r - lo ~= hi - r then dr = r - lo < hi - r and 1 or -1 end
+			elseif end_dist < side and f ~= c.l - 1 - f then
+				df = f < c.l - 1 - f and 1 or -1
+			end
+			if df == 0 and dr == 0 then
+				add(p, f, r, base + rise)
+			else
+				facing(p, f, r, base + rise, "stair", df, dr)
+			end
+		end
+	end
+end
+
+function plans.roof(c)
+	local p = {}
+	roof(p, c, 0)
+	return p
+end
+
+-- Dock height limits pile depth below the click. Walkways rise from ground.
+local function deck(c)
+	local p = {}
+	local dock = c.mode == "dock"
+	local top = dock and 0 or c.h
+	local lo, hi = across(c.w)
+	for f = 0, c.l - 1 do
+		local left, right = lo, hi
+		if c.style == "T-pier" and f >= c.l - 2 then left, right = lo - 2, hi + 2 end
+		for r = left, right do
+			add(p, f, r, top)
+			if r == left or r == right then
+				local post = f % 4 == 0 or f == c.l - 1
+				if post then
+					for depth = 1, c.h do add(p, f, r, top - depth, "pile") end
+				end
+				if c.style == "Railed" or (dock and post) then add(p, f, r, top + 1) end
+			end
+		end
+	end
+	return p
+end
+plans.dock, plans.walkway = deck, deck
+
+function plans.lamp(c)
+	local p = {}
+	for u = 0, c.h - 1 do add(p, 0, 0, u) end
+	if c.style == "Twin" then
+		for _, r in ipairs({-1, 1}) do
+			add(p, 0, r, c.h - 1)
+			add(p, 0, r, c.h, "torch")
+		end
+	else
+		add(p, 0, 0, c.h, "torch")
+	end
+	return p
+end
+
+function plans.pit(c)
+	local p = {}
+	for _, cell in ipairs(ring(-1, 1, 3)) do
+		if c.style == "Square" or cell.r == 0 or cell.f == 1 then
+			add(p, cell.f, cell.r, 0)
+		end
+	end
+	add(p, 1, 0, 0, "fire")
+	return p
+end
+
 function plans.room(c)
 	local p = {}
 	local lo, hi = across(c.w)
@@ -285,12 +414,19 @@ function plans.room(c)
 			end
 		end
 	end
-	for f = 0, c.l - 1 do for r = lo, hi do add(p, f, r, c.h) end end
+	if c.style == "Flat" then
+		for f = 0, c.l - 1 do for r = lo, hi do add(p, f, r, c.h) end end
+	else
+		roof(p, c, c.h)
+	end
+	-- These wall columns are always solid. Avoid duplicate mounts in tiny rooms.
+	facing(p, c.l - 2, lo + 1, 1, "torch", 0, -1)
+	if c.l > 3 or c.w > 3 then facing(p, 1, hi - 1, 1, "torch", 0, 1) end
 	return p
 end
 
 local function plan_counts(plan)
-	local n = {block = 0, stair = 0, window = 0}
+	local n = {block = 0, stair = 0, window = 0, pile = 0, torch = 0, fire = 0}
 	for _, cell in ipairs(plan) do n[cell.kind] = n[cell.kind] + 1 end
 	return n
 end
@@ -331,7 +467,7 @@ end
 
 -- Undo history: each player's last UNDO_DEPTH builds, newest last, kept in
 -- mod storage so a restart doesn't lose them. A build is
---   {paid = bool, cells = {{h = hash, n = name, o = old name, o2 = old param2}}}
+--   {paid = bool, cells = {{h = hash, n = name, item = optional refund item, o = old name, o2 = old param2}}}
 local UNDO_DEPTH = 10
 local storage = minetest.get_mod_storage()
 
@@ -358,14 +494,17 @@ local function place(player, itemstack, cells)
 	local name = player:get_player_name()
 	local creative = minetest.is_creative_enabled(name)
 	local needed = {}
-	for _, c in ipairs(cells) do needed[c.name] = (needed[c.name] or 0) + 1 end
+	for _, c in ipairs(cells) do
+		local item = c.item or c.name
+		needed[item] = (needed[item] or 0) + 1
+	end
 
 	local build = {paid = not creative, cells = {}}
 	for _, c in ipairs(cells) do
 		local old = minetest.get_node(c.pos)
 		minetest.set_node(c.pos, {name = c.name, param2 = c.param2 or 0})
 		table.insert(build.cells, {h = minetest.hash_node_position(c.pos),
-			n = c.name, o = old.name, o2 = old.param2})
+			n = c.name, item = c.item, o = old.name, o2 = old.param2})
 		-- Same wording as the engine, so tools that scan the log for
 		-- player building (see dragon_nest_backfill) still see these.
 		minetest.log("action", ("%s places node %s at %s"):format(
@@ -417,7 +556,8 @@ local function undo_last(player)
 		end
 		if same_block(now.name, c.n) and not minetest.is_protected(pos, name) then
 			minetest.set_node(pos, {name = c.o or "air", param2 = c.o2 or 0})
-			returned[c.n] = (returned[c.n] or 0) + 1
+			local item = c.item or c.n
+			returned[item] = (returned[item] or 0) + 1
 			total = total + 1
 			minetest.log("action", ("%s digs %s at %s (building wand undo)"):format(
 				name, now.name, minetest.pos_to_string(pos)))
@@ -473,12 +613,39 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 	local fwd, right = axes(player)
 	local anchor = pointed_thing.above
 	local blocked = player_cells()
-	local cells = {}
+	local cells, supports, stopped = {}, {}, {}
+	local function direction(cell)
+		return vector.add(vector.multiply(fwd, cell.df), vector.multiply(right, cell.dr))
+	end
 	for _, cell in ipairs(plan) do
 		local pos = vector.add(anchor, vector.add(vector.multiply(fwd, cell.f),
 			vector.add(vector.multiply(right, cell.r), vector.new(0, cell.u, 0))))
-		if can_place(pos, name, blocked) then
-			table.insert(cells, {pos = pos, kind = cell.kind})
+		local free = can_place(pos, name, blocked)
+		if cell.kind == "pile" then
+			local column = cell.f .. "/" .. cell.r
+			if not free then stopped[column] = true end
+			free = not stopped[column]
+		elseif cell.kind == "torch" then
+			local dir = cell.df and direction(cell) or vector.new(0, -1, 0)
+			local support = vector.add(pos, dir)
+			local node = cell.df and TORCH .. "_wall" or TORCH
+			free = free and minetest.get_node(pos).name == "air"
+				and minetest.registered_nodes[node]
+				and supports[minetest.hash_node_position(support)]
+				and minetest.get_item_group(material, "stair") == 0
+				and minetest.get_item_group(material, "slab") == 0
+			if not free and conf.mode == "lamp" then
+				return itemstack, "Leave space for the post and torches and use a solid block or fence."
+			end
+		elseif cell.kind == "fire" then
+			if not free or minetest.get_node(pos).name ~= "air" then
+				return itemstack, "Leave the centre of the fire pit clear."
+			end
+		end
+		if free then
+			if cell.kind == "block" then supports[minetest.hash_node_position(pos)] = true end
+			cell.pos = pos
+			table.insert(cells, cell)
 		end
 	end
 	if #cells == 0 then return itemstack, "There's no room to build there." end
@@ -487,7 +654,12 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 	local n = plan_counts(cells)
 	local stair = stair_for(material)
 	local use_stairs = stair and (have[stair] or 0) >= n.stair
-	local stair_p2 = minetest.dir_to_facedir(fwd)
+	if conf.mode == "lamp" and (have[TORCH] or 0) < n.torch then
+		return itemstack, ("That needs %d %s."):format(n.torch, n.torch == 1 and "torch" or "torches")
+	end
+	if n.fire > 0 and (not minetest.registered_nodes[FIRE] or (have[FIRE] or 0) < n.fire) then
+		return itemstack, "That needs a campfire."
+	end
 
 	-- Windows: panes while they last, then glass blocks, then holes.
 	local panes, glass = {}, {}
@@ -507,7 +679,17 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 	local out, need_material = {}, 0
 	for _, c in ipairs(cells) do
 		if c.kind == "stair" and use_stairs then
-			table.insert(out, {pos = c.pos, name = stair, param2 = stair_p2})
+			local dir = c.df and direction(c) or fwd
+			table.insert(out, {pos = c.pos, name = stair, param2 = minetest.dir_to_facedir(dir)})
+			if stair == material then need_material = need_material + 1 end
+		elseif c.kind == "torch" then
+			if (have[TORCH] or 0) > 0 then
+				have[TORCH] = have[TORCH] - 1
+				table.insert(out, {pos = c.pos, name = c.df and TORCH .. "_wall" or TORCH,
+					item = TORCH, param2 = c.df and minetest.dir_to_wallmounted(direction(c)) or 1})
+			end
+		elseif c.kind == "fire" then
+			table.insert(out, {pos = c.pos, name = FIRE})
 		elseif c.kind == "window" then
 			local item = next_window()
 			if item then table.insert(out, {pos = c.pos, name = item}) end
@@ -520,6 +702,7 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 		return itemstack, ("That needs %d %s; you have %d."):format(
 			need_material, item_desc(material), have[material] or 0)
 	end
+	if #out == 0 then return itemstack, "There's no room to build there." end
 	return place(player, itemstack, out), nil
 end
 
@@ -670,7 +853,7 @@ end
 minetest.register_tool("building_wand:wand", {
 	description = "Building Wand",
 	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground.\nLeft-click to undo your last build.",
-	_doc_items_longdesc = "Builds pavements, walls, ramparts, staircases, towers and rooms from blocks in your inventory. Choose what to build in the Building tab of your inventory.",
+	_doc_items_longdesc = "Builds walls, floors, towers, rooms, roofs, stairs, docks, walkways, street lights and fire pits from blocks in your inventory. Choose what to build in the Building tab of your inventory.",
 	inventory_image = "building_wand_wand.png",
 	wield_image = "building_wand_wand.png",
 	stack_max = 1,
@@ -708,23 +891,30 @@ local function summary(player, conf)
 	local n = plan_counts(plan)
 	local mat = can_copy(conf.material) and conf.material
 	if not mat then return "Choose a block to build with." end
-	local blocks = n.block
+	local blocks = n.block + n.pile
 	local parts = {}
 	if n.stair > 0 then
 		local stair = stair_for(mat)
-		if stair and (creative or (have[stair] or 0) >= n.stair) then
+		if stair == mat then
+			blocks = blocks + n.stair
+		elseif stair and (creative or (have[stair] or 0) >= n.stair) then
 			table.insert(parts, ("%d %s"):format(n.stair, item_desc(stair)))
 		else
 			blocks = blocks + n.stair
 		end
 	end
-	table.insert(parts, 1, ("%d %s"):format(blocks, item_desc(mat)))
+	if blocks > 0 then table.insert(parts, 1, ("%d %s"):format(blocks, item_desc(mat))) end
 	if n.window > 0 then
-		table.insert(parts, ("%d glass panes or glass for windows (holes if none)"):format(n.window))
+		table.insert(parts, ("%d optional glass"):format(n.window))
 	end
+	if n.torch > 0 then
+		local optional = conf.mode == "room" and "optional " or ""
+		table.insert(parts, n.torch .. " " .. optional .. (n.torch == 1 and "torch" or "torches"))
+	end
+	if n.fire > 0 then table.insert(parts, "1 campfire") end
 	local text = "Needs up to " .. table.concat(parts, ", ")
-	if not creative then
-		text = text .. (" - you have %d."):format(have[mat] or 0)
+	if not creative and blocks > 0 then
+		text = text .. (" - you have %d base blocks."):format(have[mat] or 0)
 	end
 	return text
 end
@@ -738,13 +928,13 @@ local function build_tab(player)
 	end
 	for i, m in ipairs(MODES) do
 		local x = 0.4 + ((i - 1) % 4) * 2.75
-		local y = 0.85 + math.floor((i - 1) / 4) * 0.8
+		local y = 0.8 + math.floor((i - 1) / 4) * 0.65
 		if m.key == conf.mode then
 			table.insert(form, ("style[mode_%s;bgcolor=#3a9a3a]"):format(m.key))
 		end
-		table.insert(form, ("button[%s,%s;2.6,0.7;mode_%s;%s]"):format(x, y, m.key, F(m.label)))
+		table.insert(form, ("button[%s,%s;2.6,0.6;mode_%s;%s]"):format(x, y, m.key, F(m.label)))
 	end
-	table.insert(form, "label[0.4,2.65;" .. F(mode.help) .. "]")
+	table.insert(form, "label[0.4,3.6;" .. F(mode.help) .. "]")
 
 	local function size_fields(y)
 		local x = 0.4
@@ -757,29 +947,33 @@ local function build_tab(player)
 	end
 
 	if conf.mode == "glaze" then
-		table.insert(form, "label[0.4,3.2;" .. F("Uses glass panes if you have enough, otherwise glass blocks.") .. "]")
+		table.insert(form, "label[0.4,4.1;" .. F("Uses glass panes if you have enough, otherwise glass blocks.") .. "]")
 	elseif conf.mode == "extend" then
-		table.insert(form, "label[0.4,3.2;" .. F("Uses the block you click. Layers: how many blocks out from the face.") .. "]")
-		size_fields(3.85)
-		table.insert(form, "label[0.4,5.0;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
+		table.insert(form, "label[0.4,4.1;" .. F("Uses the block you click. Layers: how many blocks out from the face.") .. "]")
+		size_fields(4.75)
+		table.insert(form, "label[0.4,5.9;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
 	else
-		table.insert(form, "label[0.4,3.2;" .. F("Build with (blocks in your inventory):") .. "]")
+		table.insert(form, "label[0.4,4.1;" .. F("Build with (blocks in your inventory):") .. "]")
 		local mats = materials_of(player)
 		if #mats == 0 then
-			table.insert(form, "label[0.4,3.9;" .. F("You have no building blocks.") .. "]")
+			table.insert(form, "label[0.4,4.8;" .. F("You have no building blocks.") .. "]")
 		end
 		for i, item in ipairs(mats) do
 			if i > 20 then break end
 			local x = 0.4 + ((i - 1) % 10) * 1.1
-			local y = 3.45 + math.floor((i - 1) / 10) * 1.1
+			local y = 4.35 + math.floor((i - 1) / 10) * 1.1
 			if item == conf.material then
 				table.insert(form, ("box[%s,%s;1.1,1.1;#3a9a3aff]"):format(x - 0.05, y - 0.05))
 			end
 			table.insert(form, ("item_image_button[%s,%s;1,1;%s;mat_%d;]"):format(x, y, item, i))
 		end
-		size_fields(6.15)
-		table.insert(form, "label[0.4,7.3;" .. F(summary(player, conf)) .. "]")
-		table.insert(form, "label[0.4,7.8;" .. F("Right-click the ground with the wand: it's built from there, away from you.") .. "]")
+		if #mode.sizes > 0 then size_fields(7.0) end
+		if mode.styles then
+			table.insert(form, "label[8.95,6.75;Style]")
+			table.insert(form, "button[8.95,7.0;2.45,0.7;cycle_style;" .. F(conf.style .. " >") .. "]")
+			table.insert(form, "tooltip[cycle_style;Change style]")
+		end
+		table.insert(form, "textarea[0.4,7.85;11.1,0.9;;;" .. F(summary(player, conf)) .. "]")
 	end
 	if has_history(player:get_player_name()) then
 		table.insert(form, "button[0.4,8.7;3.5,0.7;undo;" .. F("Undo last build") .. "]")
@@ -808,6 +1002,9 @@ local function handle_tab(player, fields)
 		elseif i then
 			local item = materials_of(player)[i]
 			if item then set_conf(player, "material", item); changed = true end
+		elseif field == "cycle_style" and conf.style_index then
+			set_conf(player, "style_" .. conf.mode, conf.style_index % #MODE[conf.mode].styles + 1)
+			changed = true
 		elseif field == "undo" then
 			minetest.chat_send_player(player:get_player_name(), undo_last(player))
 			changed = true
