@@ -577,6 +577,35 @@ local function place(player, itemstack, cells, drops)
 	return itemstack
 end
 
+-- Excavated terrain consists of full cubes. Only block undo if a player's
+-- collision box overlaps one of those cubes. Touching a face is safe.
+local function would_embed_player(build)
+	local solid = {}
+	for _, c in ipairs(build.cells) do
+		local def = minetest.registered_nodes[c.o]
+		if def and def.walkable then solid[c.h] = true end
+	end
+	if not next(solid) then return false end
+	for _, p in ipairs(minetest.get_connected_players()) do
+		local pos = p:get_pos()
+		local box = p:get_properties().collisionbox
+		local function range(v, axis)
+			return math.floor(v + box[axis] + 0.5), math.ceil(v + box[axis + 3] - 0.5)
+		end
+		local xmin, xmax = range(pos.x, 1)
+		local ymin, ymax = range(pos.y, 2)
+		local zmin, zmax = range(pos.z, 3)
+		for x = xmin, xmax do
+			for y = ymin, ymax do
+				for z = zmin, zmax do
+					if solid[minetest.hash_node_position(vector.new(x, y, z))] then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- Take back the newest build: every block of it that's still there goes
 -- back to what was there before (air, water, grass, ...), and the blocks
 -- go back to the inventory if they were paid for.
@@ -592,12 +621,14 @@ local function undo_last(player, from_wand)
 	-- Excavations must be reversible in full. A partial reversal could
 	-- flood a tunnel, bury a player or duplicate harvested material.
 	if build.drops then
-		local blocked = player_cells()
+		if would_embed_player(build) then
+			return "Cannot undo. A restored block would trap a player."
+		end
 		for _, c in ipairs(build.cells) do
 			local pos = minetest.get_position_from_hash(c.h)
 			if minetest.get_node(pos).name == "ignore" then minetest.load_area(pos) end
-			if blocked[c.h] or minetest.is_protected(pos, name) or minetest.get_node(pos).name ~= c.n then
-				return "Cannot undo. The excavation is occupied, protected or changed."
+			if minetest.is_protected(pos, name) or minetest.get_node(pos).name ~= c.n then
+				return "Cannot undo. The excavation is protected or changed."
 			end
 		end
 		local inv = player:get_inventory()
