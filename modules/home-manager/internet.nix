@@ -16,14 +16,13 @@
     '';
   };
 
-  # Start Firefox in its own systemd scope with a memory cap. Above MemoryHigh
-  # the kernel pushes Firefox's memory out to swap; at MemoryMax it kills the
-  # largest content process, so a tab crashes instead of the whole desktop
-  # slowing down. Percentages are of physical RAM, so the cap suits each machine.
+  # Leave half of RAM for the desktop and other workloads. MemoryHigh at 20%
+  # can force reclaim even with free RAM. Bound swap separately so
+  # Firefox can't push several GiB of active tabs onto disk.
   firefoxLauncher = pkgs.writeShellScriptBin "firefox" ''
     exec ${pkgs.systemd}/bin/systemd-run --user --scope --quiet --collect \
       --unit="firefox-$$" \
-      -p MemoryHigh=20% -p MemoryMax=30% \
+      -p MemoryMax=50% -p MemorySwapMax=1G \
       ${firefoxWithPolicies}/bin/firefox "$@"
   '';
 
