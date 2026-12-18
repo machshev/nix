@@ -999,22 +999,21 @@ local function excavation_drops(node, pick)
 	return drops
 end
 
--- Width, height and length describe the usable interior. A viewing bay
--- flares out two blocks on either side of the middle of the tunnel.
--- A single stair lane down the centre keeps the edges available for torches.
 -- Without enough stairs, leave the natural one-block steps intact.
-local function stair_lane(player, c)
+local function excavation_stairs(player, c)
 	if c.style ~= "Down" then return end
 	local have = inv_counts(player)
 	for _, stack in ipairs(player:get_inventory():get_list("main")) do
 		local item = stack:get_name()
 		if minetest.get_item_group(item, "stair") > 0 and can_copy(item)
-				and (have[item] >= c.l or minetest.is_creative_enabled(player:get_player_name())) then
+				and (have[item] >= c.w * c.l or minetest.is_creative_enabled(player:get_player_name())) then
 			return item
 		end
 	end
 end
 
+-- Width, height and length describe the usable interior. A viewing bay
+-- flares out two blocks on either side of the middle of the tunnel.
 local function excavation_plan(c, stair)
 	local sea = c.mode == "sea"
 	local lo, hi = across(c.w)
@@ -1044,7 +1043,7 @@ local function excavation_plan(c, stair)
 		for r = left - rim, right + rim do
 			local side = math.min(r - left, right - r)
 			local lit = false
-			if light_row then
+			if light_row and c.style ~= "Down" then
 				for i = 0, intervals do
 					if r == left + math.floor(i * (right - left) / intervals) then lit = true end
 				end
@@ -1058,12 +1057,15 @@ local function excavation_plan(c, stair)
 			if c.style == "Down" then
 				-- Clear the extra block above each riser for the return climb.
 				if f > 0 then high = high + 1 end
-				if stair and r == 0 then emit(f, r, -1, "step") end
+				if stair then emit(f, r, -1, "step") end
 			end
 			if not pillar then
 				for u = -rim, high - 1 + rim do
 					if sea and (edge < 0 or side < 0 or u < 0 or u == high) then
 						emit(f, r, u, "glass")
+					elseif c.style == "Down" and light_row and side == 0 and u == 1 then
+						emit(f, r, u, "light")
+						p[#p].dr = r == left and -1 or 1
 					elseif u == 0 and lit then
 						emit(f, r, u, "light")
 					else
@@ -1086,7 +1088,7 @@ local function excavate(wand, player, pointed, c)
 	if not player:get_player_control().sneak then
 		return wand, "Sneak and right-click to excavate."
 	end
-	local stair = stair_lane(player, c)
+	local stair = excavation_stairs(player, c)
 	local plan = excavation_plan(c, stair)
 	if not plan then return wand, "Reduce the size. Excavation is limited to " .. MAX_BLOCKS .. " blocks." end
 	local name = player:get_player_name()
@@ -1127,14 +1129,17 @@ local function excavate(wand, player, pointed, c)
 			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
 		else
 			local target = wall and GLASS or "air"
-			local param2 = 0
+			local param2, item = 0, nil
 			if cell.kind == "step" then
 				target = stair
 				param2 = minetest.dir_to_facedir(vector.multiply(fwd, -1))
 			elseif cell.kind == "light" and torches > 0 and minetest.registered_nodes[TORCH] then
-				local floor = minetest.get_node(vector.offset(pos, 0, -1, 0)).name
-				if sea or terrain[floor] or minetest.get_item_group(floor, "solid") > 0 then
-					target = TORCH
+				local dir = cell.dr and vector.multiply(right, cell.dr) or vector.new(0, -1, 0)
+				local support = minetest.get_node(vector.add(pos, dir)).name
+				if sea or terrain[support] or minetest.get_item_group(support, "solid") > 0 then
+					target = cell.dr and TORCH .. "_wall" or TORCH
+					item = TORCH
+					param2 = minetest.dir_to_wallmounted(dir)
 					torches = torches - 1
 				end
 			end
@@ -1159,7 +1164,8 @@ local function excavate(wand, player, pointed, c)
 					end
 				end
 				removed[hash] = true
-				table.insert(wall and shell or inside, {pos = pos, name = target, restore = resting, param2 = target == TORCH and 1 or param2})
+				table.insert(wall and shell or inside, {pos = pos, name = target,
+					restore = resting, param2 = param2, item = item})
 			end
 		end
 	end
@@ -1248,12 +1254,12 @@ minetest.register_craft({
 
 local function summary(player, conf)
 	if conf.mode == "dig" or conf.mode == "sea" then
-		local stair = stair_lane(player, conf)
+		local stair = excavation_stairs(player, conf)
 		local plan, glass, lights = excavation_plan(conf, stair)
 		if not plan then return "Too big. Reduce the dimensions to fit " .. MAX_BLOCKS .. " blocks." end
 		local cost = glass > 0 and ("%d clear glass (have %d)"):format(glass, inv_counts(player)[GLASS] or 0)
 			or ("%d blocks to clear"):format(#plan)
-		if stair then cost = cost .. (", %d %s"):format(conf.l, item_desc(stair)) end
+		if stair then cost = cost .. (", %d %s"):format(conf.w * conf.l, item_desc(stair)) end
 		return ("Up to %s and %d optional torches."):format(cost, lights)
 	end
 	local creative = minetest.is_creative_enabled(player:get_player_name())
@@ -1335,8 +1341,8 @@ local function build_tab(player)
 				"Open the shared wall only once both sides are dry.",
 			} or conf.style == "Down" and {
 				"Length sets the number of steps. Height sets headroom.",
-				"Carry one matching stair per step for a central stairway.",
-				"Without stairs the wand cuts full-block steps.",
+				("Carry %d matching stairs for the full width."):format(conf.w * conf.l),
+				"Otherwise cuts full-block steps. Torches go on walls.",
 				"Ore uses the first suitable pickaxe in your inventory.",
 			} or {
 				"Arch for tunnels, Cavern for a rounded chamber.",
