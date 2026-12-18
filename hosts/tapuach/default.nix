@@ -6,6 +6,7 @@
   ...
 }: {
   imports = [
+    ./bluetooth-reset.nix
     ./fs.nix
   ];
 
@@ -31,6 +32,25 @@
   # ("corrupted SCO packet"), so a headset in headset mode, with its mic on,
   # loses its audio. CVSD is narrower but works.
   services.pipewire.wireplumber.extraConfig."10-bluetooth"."monitor.bluez.properties"."bluez5.enable-msbc" = lib.mkForce false;
+
+  # Joseph's soundcore Q20i is the default speaker and mic whenever it is
+  # connected, so Mumble (on "Default") uses it. WirePlumber ranks a device
+  # someone picked by hand at 30000 plus its priority, so 40000 beats that too;
+  # once the headset disconnects, the remembered choice applies again. The mic
+  # is the loopback source WirePlumber keeps for the headset: an app recording
+  # from it switches the headset into headset mode.
+  services.pipewire.wireplumber.extraConfig."11-soundcore-default"."monitor.bluez.rules" = [
+    {
+      matches = [
+        {"node.name" = "bluez_input.84:9D:4B:AF:3E:67";}
+        {
+          "api.bluez5.address" = "84:9D:4B:AF:3E:67";
+          "media.class" = "Audio/Sink";
+        }
+      ];
+      actions.update-props."priority.session" = 40000;
+    }
+  ];
 
   users.users.david = user-helpers.mkUserCfg {
     inherit pkgs;

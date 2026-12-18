@@ -27,6 +27,23 @@
     };
   };
 
+  # Any Bluetooth headset or speaker is the default speaker and mic whenever it
+  # is connected, so Mumble (on "Default") uses it. WirePlumber ranks a device
+  # someone picked by hand at 30000 plus its priority, so 40000 beats that too;
+  # once it disconnects, the remembered choice applies again. The mic is the
+  # loopback source WirePlumber keeps for each headset (named with the address's
+  # colons, unlike the headset's own nodes): an app recording from it switches
+  # the headset into headset mode.
+  services.pipewire.wireplumber.extraConfig."11-bluetooth-default"."monitor.bluez.rules" = [
+    {
+      matches = [
+        {"node.name" = "~^bluez_input\\.[0-9A-F:]+$";}
+        {"node.name" = "~^bluez_output\\.";}
+      ];
+      actions.update-props."priority.session" = 40000;
+    }
+  ];
+
   users.users.david = user-helpers.mkUserCfg {
     inherit pkgs;
     name = "david";
