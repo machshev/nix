@@ -7,7 +7,7 @@
 --   Pavement      a flat W x L floor on the ground
 --   Wall          L long, H high, across your view
 --   Rampart       a 2-thick wall with battlements on its far side
---   Staircase     W wide, rising H forwards; uses stairs of the block if
+--   Staircase     W wide, rising or falling H forwards; uses stairs of the block if
 --                 you have enough, full blocks otherwise
 --   Tower         hollow W x W, H high, with a doorway, arrow slits and
 --                 battlements
@@ -145,7 +145,7 @@ local MODES = {
 	{key = "rampart", label = "Rampart", sizes = {"l", "h"},
 		help = "A 2-thick wall with battlements on its far side."},
 	{key = "staircase", label = "Staircase", sizes = {"w", "h"},
-		help = "Stairs W wide climbing H blocks away from you."},
+		styles = {"Up", "Down"}, help = "Stairs W wide rising or falling H blocks away from you."},
 	{key = "tower", label = "Tower", sizes = {"w", "h"},
 		help = "A hollow W x W tower, H high, with a doorway and battlements."},
 	{key = "room", label = "Room", sizes = {"w", "l", "h"},
@@ -164,7 +164,7 @@ local MODES = {
 	{key = "pit", label = "Fire pit", sizes = {}, styles = {"Square", "Cross"},
 		help = "A 3 x 3 surround with a lit campfire in the middle."},
 	{key = "dig", label = "Excavate", sizes = {"w", "l", "h"},
-		styles = {"Arch", "Cavern", "Hall", "Room"},
+		styles = {"Arch", "Cavern", "Hall", "Room", "Down"},
 		help = "Sneak + right-click the wall at foot level to mine forward."},
 	{key = "sea", label = "Sea tunnel", sizes = {"w", "l", "h"},
 		styles = {"Tube", "Bay"},
@@ -264,10 +264,19 @@ function plans.rampart(c)
 	return p
 end
 
+-- Direction is expressed in the same local axes as the plan.
+local function facing(p, f, r, u, kind, df, dr)
+	add(p, f, r, u, kind)
+	p[#p].df, p[#p].dr = df, dr
+end
+
 function plans.staircase(c)
 	local p = {}
 	local lo, hi = across(c.w)
-	for i = 0, c.h - 1 do for r = lo, hi do add(p, i, r, i, "stair") end end
+	local dir = c.style == "Down" and -1 or 1
+	for i = 0, c.h - 1 do
+		for r = lo, hi do facing(p, i, r, dir * i, "stair", dir, 0) end
+	end
 	return p
 end
 
@@ -302,11 +311,6 @@ function plans.tower(c)
 	return p
 end
 
--- Direction is expressed in the same local axes as the plan.
-local function facing(p, f, r, u, kind, df, dr)
-	add(p, f, r, u, kind)
-	p[#p].df, p[#p].dr = df, dr
-end
 
 -- One stair per side, with a level landing to turn each corner.
 function plans.spiral(c)
@@ -537,7 +541,7 @@ local function place(player, itemstack, cells, drops)
 		local old = minetest.get_node(c.pos)
 		minetest.set_node(c.pos, {name = c.name, param2 = c.param2 or 0})
 		table.insert(build.cells, {h = minetest.hash_node_position(c.pos),
-			n = c.name, item = c.item, o = old.name, o2 = old.param2})
+			n = c.name, item = c.item, o = c.restore or old.name, o2 = old.param2})
 		-- Same wording as the engine, so tools that scan the log for
 		-- player building (see dragon_nest_backfill) still see these.
 		if c.name == "air" then
@@ -932,9 +936,85 @@ end
 terrain["mcl_deepslate:deepslate"] = true
 terrain["mcl_deepslate:tuff"] = true
 
+-- Limit automatic harvesting to ordinary ores from the installed mods.
+local function is_ore(name)
+	return name:match("^mcl_core:stone_with_") or name:match("^mcl_deepslate:deepslate_with_")
+		or name == "mcl_copper:stone_with_copper" or name == "mcl_nether:quartz_ore"
+		or name == "mcl_blackstone:nether_gold" or name == "mcl_nether:ancient_debris"
+		or name:match("^industrialtest:stone_with_") or name:match("^industrialtest:deepslate_with_")
+		or name:match("^elepower_dynamics:stone_with_") or name == "elepower_nuclear:stone_with_uranium"
+end
+
+-- get_list returns copies. Spend durability on those copies while planning,
+-- committing only the used slots once the whole excavation passes validation.
+local function excavation_picks(inv)
+	local picks = {}
+	for slot, stack in ipairs(inv:get_list("main")) do
+		if minetest.get_item_group(stack:get_name(), "pickaxe") > 0 then
+			local uses = mcl_util.calculate_durability(stack)
+			if uses > 0 then
+				table.insert(picks, {slot = slot, stack = stack, uses = uses,
+					enchantments = mcl_enchanting.get_enchantments(stack)})
+			end
+		end
+	end
+	return picks
+end
+
+local function pick_for(picks, ore)
+	for _, pick in ipairs(picks) do
+		if not pick.stack:is_empty() and mcl_autogroup.can_harvest(ore, pick.stack:get_name()) then
+			return pick
+		end
+	end
+end
+
+-- Resolve the ore drop before changing the world so undo can reclaim the
+-- exact rolled quantities. Mineclonia ores use the uniform Fortune rule.
+local function excavation_drops(node, pick)
+	if not pick then return minetest.get_node_drops(node) end
+	local def = minetest.registered_nodes[node]
+	local ench = pick.enchantments
+	local drops = minetest.get_node_drops(node, pick.stack:get_name())
+	local silk, fortune = def._mcl_silk_touch_drop, def._mcl_fortune_drop
+	if ench.silk_touch and silk then
+		drops = silk == true and {node} or silk
+	elseif ench.fortune and fortune and fortune.discrete_uniform_distribution then
+		local chance = fortune.chance or (fortune.get_chance and fortune.get_chance(ench.fortune))
+		if not chance or math.random() < chance then
+			local max = fortune.max_count + ench.fortune * (fortune.factor or 1)
+			local rolled = {}
+			for _, item in ipairs(fortune.multiply and drops or fortune.items) do
+				local stack = ItemStack(item)
+				local n = math.random(fortune.min_count, max)
+				stack:set_count(stack:get_count() * math.min(n, fortune.cap or n))
+				table.insert(rolled, stack)
+			end
+			drops = rolled
+		end
+	end
+	pick.stack:add_wear_by_uses(pick.uses)
+	pick.used = true
+	return drops
+end
+
 -- Width, height and length describe the usable interior. A viewing bay
 -- flares out two blocks on either side of the middle of the tunnel.
-local function excavation_plan(c)
+-- A single stair lane down the centre keeps the edges available for torches.
+-- Without enough stairs, leave the natural one-block steps intact.
+local function stair_lane(player, c)
+	if c.style ~= "Down" then return end
+	local have = inv_counts(player)
+	for _, stack in ipairs(player:get_inventory():get_list("main")) do
+		local item = stack:get_name()
+		if minetest.get_item_group(item, "stair") > 0 and can_copy(item)
+				and (have[item] >= c.l or minetest.is_creative_enabled(player:get_player_name())) then
+			return item
+		end
+	end
+end
+
+local function excavation_plan(c, stair)
 	local sea = c.mode == "sea"
 	local lo, hi = across(c.w)
 	local p, glass, lights = {}, 0, 0
@@ -948,7 +1028,7 @@ local function excavation_plan(c)
 		return 0
 	end
 	local function emit(f, r, u, kind)
-		add(p, f, r, u, kind)
+		add(p, f, r, c.style == "Down" and u - f or u, kind)
 		if kind == "glass" then glass = glass + 1 end
 		if kind == "light" then lights = lights + 1 end
 	end
@@ -974,6 +1054,11 @@ local function excavation_plan(c)
 				high = c.h - math.max(0, math.min(c.h - 2, math.floor(c.w / 3)) - inset)
 			end
 			local pillar = c.style == "Hall" and c.w >= 5 and side == 1 and f % 5 == 2 and edge >= 1
+			if c.style == "Down" then
+				-- Clear the extra block above each riser for the return climb.
+				if f > 0 then high = high + 1 end
+				if stair and r == 0 then emit(f, r, -1, "step") end
+			end
 			if not pillar then
 				for u = -rim, high - 1 + rim do
 					if sea and (edge < 0 or side < 0 or u < 0 or u == high) then
@@ -1000,7 +1085,8 @@ local function excavate(wand, player, pointed, c)
 	if not player:get_player_control().sneak then
 		return wand, "Sneak and right-click to excavate."
 	end
-	local plan = excavation_plan(c)
+	local stair = stair_lane(player, c)
+	local plan = excavation_plan(c, stair)
 	if not plan then return wand, "Reduce the size. Excavation is limited to " .. MAX_BLOCKS .. " blocks." end
 	local name = player:get_player_name()
 	local creative = minetest.is_creative_enabled(name)
@@ -1012,6 +1098,9 @@ local function excavate(wand, player, pointed, c)
 	local anchor = pointed.under
 	if sea and pointed.above.y > anchor.y then anchor = vector.offset(pointed.above, 0, 1, 0) end
 	local shell, inside, removed, drops = {}, {}, {}, {}
+	local inv = player:get_inventory()
+	local picks = not creative and excavation_picks(inv) or {}
+	local skipped = 0
 	local torches = creative and math.huge or have[TORCH] or 0
 	for _, cell in ipairs(plan) do
 		local pos = vector.add(vector.offset(anchor, 0, cell.u, 0),
@@ -1026,16 +1115,22 @@ local function excavate(wand, player, pointed, c)
 		local wall = cell.kind == "glass"
 		local water = minetest.get_item_group(old, "water") > 0
 			and minetest.registered_nodes[old].liquidtype ~= "none"
-		local ore = old:match("^mcl_core:stone_with_") or old:match("^mcl_deepslate:deepslate_with_")
-		if not sea and ore then
-			-- Keep the vein intact for the player's own pickaxe.
+		local ore = is_ore(old)
+		local pick = ore and pick_for(picks, old)
+		if ore and not creative and not pick then
+			if sea then return wand, "Need a suitable pickaxe for " .. item_desc(old) .. " at " .. at end
+			skipped = skipped + 1
 		elseif wall and old == GLASS then
 			-- A new section can share the previous section's end wall.
-		elseif old ~= "air" and not terrain[old] and not (sea and water) then
+		elseif old ~= "air" and not ore and not terrain[old] and not (sea and water) then
 			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
 		else
 			local target = wall and GLASS or "air"
-			if cell.kind == "light" and torches > 0 and minetest.registered_nodes[TORCH] then
+			local param2 = 0
+			if cell.kind == "step" then
+				target = stair
+				param2 = minetest.dir_to_facedir(vector.multiply(fwd, -1))
+			elseif cell.kind == "light" and torches > 0 and minetest.registered_nodes[TORCH] then
 				local floor = minetest.get_node(vector.offset(pos, 0, -1, 0)).name
 				if sea or terrain[floor] or minetest.get_item_group(floor, "solid") > 0 then
 					target = TORCH
@@ -1044,16 +1139,18 @@ local function excavate(wand, player, pointed, c)
 			end
 			if old ~= target then
 				local meta = minetest.get_meta(pos):to_table()
-				if next(meta.fields) or next(meta.inventory) or minetest.get_node_timer(pos):is_started() then
+				local def = minetest.registered_nodes[old]
+				-- Lit redstone has a temporary timer. Restore its resting form.
+				local resting = ore and def._mcl_ore_unlit or nil
+				if next(meta.fields) or next(meta.inventory) or (not resting and minetest.get_node_timer(pos):is_started()) then
 					return wand, "Block with saved data at " .. at
 				end
-				if terrain[old] then
-					local def = minetest.registered_nodes[old]
+				if terrain[old] or ore then
 					if not def.diggable or (def.can_dig and not def.can_dig(pos, player)) then
 						return wand, "Cannot dig at " .. at
 					end
 					if not creative then
-						for _, drop in ipairs(minetest.get_node_drops(old, "mcl_tools:pick_iron")) do
+						for _, drop in ipairs(excavation_drops(old, pick)) do
 							local stack = ItemStack(drop)
 							local item = stack:get_name()
 							drops[item] = (drops[item] or 0) + stack:get_count()
@@ -1061,7 +1158,7 @@ local function excavate(wand, player, pointed, c)
 					end
 				end
 				removed[hash] = true
-				table.insert(wall and shell or inside, {pos = pos, name = target, param2 = target == TORCH and 1 or 0})
+				table.insert(wall and shell or inside, {pos = pos, name = target, restore = resting, param2 = target == TORCH and 1 or param2})
 			end
 		end
 	end
@@ -1085,8 +1182,15 @@ local function excavate(wand, player, pointed, c)
 	end
 	-- All six faces must be in place before any water is removed.
 	for _, cell in ipairs(inside) do table.insert(shell, cell) end
-	if #shell == 0 then return wand, "Nothing to excavate here." end
-	return place(player, wand, shell, drops)
+	local message
+	if skipped > 0 then
+		message = ("Left %d ore blocks in place. Carry a suitable pickaxe to mine them."):format(skipped)
+	end
+	if #shell == 0 then return wand, message or "Nothing to excavate here." end
+	for _, pick in ipairs(picks) do
+		if pick.used then inv:set_stack("main", pick.slot, pick.stack) end
+	end
+	return place(player, wand, shell, drops), message
 end
 
 local function use(itemstack, player, pointed_thing)
@@ -1143,10 +1247,12 @@ minetest.register_craft({
 
 local function summary(player, conf)
 	if conf.mode == "dig" or conf.mode == "sea" then
-		local plan, glass, lights = excavation_plan(conf)
+		local stair = stair_lane(player, conf)
+		local plan, glass, lights = excavation_plan(conf, stair)
 		if not plan then return "Too big. Reduce the dimensions to fit " .. MAX_BLOCKS .. " blocks." end
 		local cost = glass > 0 and ("%d clear glass (have %d)"):format(glass, inv_counts(player)[GLASS] or 0)
 			or ("%d blocks to clear"):format(#plan)
+		if stair then cost = cost .. (", %d %s"):format(conf.l, item_desc(stair)) end
 		return ("Up to %s and %d optional torches."):format(cost, lights)
 	end
 	local creative = minetest.is_creative_enabled(player:get_player_name())
@@ -1223,13 +1329,18 @@ local function build_tab(player)
 		if conf.mode == "dig" or conf.mode == "sea" then
 			local hints = conf.mode == "sea" and {
 				"Inside dimensions. Bay widens by up to 4 blocks.",
-				"Clear glass seals the floor, roof, sides and ends.",
+				"Needs clear glass and a suitable pickaxe for any ore.",
 				"Extend from inside by clicking the bottom centre glass.",
 				"Open the shared wall only once both sides are dry.",
+			} or conf.style == "Down" and {
+				"Length sets the number of steps. Height sets headroom.",
+				"Carry one matching stair per step for a central stairway.",
+				"Without stairs the wand cuts full-block steps.",
+				"Ore uses the first suitable pickaxe in your inventory.",
 			} or {
 				"Arch for tunnels, Cavern for a rounded chamber.",
 				"Hall leaves stone pillars at widths of 5 or more.",
-				"Room cuts a box. Ores stay for your pickaxe.",
+				"Ore uses the first suitable pickaxe in your inventory.",
 				"Keep mined drops in your inventory for undo.",
 			}
 			for i, hint in ipairs(hints) do
