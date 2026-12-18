@@ -135,11 +135,12 @@
 
         "BNQ BenQ GL2760 W4G01988019" = {
           pos = "0 0";
+          scale = "1.0";
         };
 
         "Dell Inc. DELL P3421W 4KF6TR3" = {
-          scale = "1.1";
           pos = "-1300 -200";
+          scale = "1.1";
         };
 
         "*" = {
