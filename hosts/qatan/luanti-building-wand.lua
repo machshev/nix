@@ -26,8 +26,11 @@
 --                 matching block joined to it across the face, Layers
 --                 deep; sneak to extend one line only
 --
--- Blocks come from your inventory (unless in creative), only into empty
--- space (air, water, grass, ...), never into protected areas or players.
+--   Excavate      sneak and click the lowest wall block to mine forward
+--   Sea tunnel    sealed glass passage or viewing bay with a dry interior
+--
+-- Additive modes use inventory blocks (unless in creative) and only fill
+-- empty space (air, water, grass, ...), never protected areas or players.
 -- Left-click to undo for 10 seconds, or use the Building tab for 5 minutes.
 -- Undo restores the previous nodes and refunds paid blocks. Each of the
 -- last 10 builds keeps its own deadline across restarts.
@@ -160,6 +163,12 @@ local MODES = {
 		help = "A post topped with one or two torches."},
 	{key = "pit", label = "Fire pit", sizes = {}, styles = {"Square", "Cross"},
 		help = "A 3 x 3 surround with a lit campfire in the middle."},
+	{key = "dig", label = "Excavate", sizes = {"w", "l", "h"},
+		styles = {"Arch", "Cavern", "Hall", "Room"},
+		help = "Sneak + right-click the wall at foot level to mine forward."},
+	{key = "sea", label = "Sea tunnel", sizes = {"w", "l", "h"},
+		styles = {"Tube", "Bay"},
+		help = "Sneak + click the seabed or a wall at foot level."},
 	{key = "glaze", label = "Window glass", sizes = {},
 		help = "Right-click the edge of a hole in a wall to glaze it."},
 	{key = "extend", label = "Extend", sizes = {"d"},
@@ -174,7 +183,8 @@ local SIZE = {
 	h = {label = "Height", min = 1, max = 32, default = 4},
 	d = {label = "Layers", min = 1, max = 16, default = 1},
 }
-local MIN = {dock = {w = 3, l = 3}, walkway = {w = 3}, roof = {w = 3, l = 3},
+local MIN = {dig = {w = 3, h = 2}, sea = {w = 3, h = 2, l = 3},
+	dock = {w = 3, l = 3}, walkway = {w = 3}, roof = {w = 3, l = 3},
 	tower = {w = 3, h = 3}, room = {w = 3, l = 3, h = 3}, rampart = {h = 2}}
 
 local function get_conf(player)
@@ -496,18 +506,33 @@ local function same_block(a, b)
 	return a == b or (a:gsub("_flat", "") == b:gsub("_flat", ""))
 end
 
+-- Keep overflow stacks within the item's stack limit, even for large digs.
+local function give_items(player, counts)
+	local inv = player:get_inventory()
+	for item, count in pairs(counts) do
+		local stack = ItemStack(item)
+		while count > 0 do
+			local n = math.min(count, stack:get_stack_max())
+			stack:set_count(n)
+			local left = inv:add_item("main", stack)
+			if not left:is_empty() then minetest.add_item(player:get_pos(), left) end
+			count = count - n
+		end
+	end
+end
+
 -- Place {pos, name, param2} cells, take the blocks from the inventory,
 -- wear the wand and remember the build for undo.
-local function place(player, itemstack, cells)
+local function place(player, itemstack, cells, drops)
 	local name = player:get_player_name()
 	local creative = minetest.is_creative_enabled(name)
 	local needed = {}
 	for _, c in ipairs(cells) do
 		local item = c.item or c.name
-		needed[item] = (needed[item] or 0) + 1
+		if item ~= "air" then needed[item] = (needed[item] or 0) + 1 end
 	end
 
-	local build = {paid = not creative, cells = {}}
+	local build = {paid = not creative, cells = {}, drops = drops}
 	for _, c in ipairs(cells) do
 		local old = minetest.get_node(c.pos)
 		minetest.set_node(c.pos, {name = c.name, param2 = c.param2 or 0})
@@ -515,8 +540,12 @@ local function place(player, itemstack, cells)
 			n = c.name, item = c.item, o = old.name, o2 = old.param2})
 		-- Same wording as the engine, so tools that scan the log for
 		-- player building (see dragon_nest_backfill) still see these.
-		minetest.log("action", ("%s places node %s at %s"):format(
-			name, c.name, minetest.pos_to_string(c.pos)))
+		if c.name == "air" then
+			minetest.log("action", ("%s digs %s at %s"):format(name, old.name, minetest.pos_to_string(c.pos)))
+		else
+			minetest.log("action", ("%s places node %s at %s"):format(
+				name, c.name, minetest.pos_to_string(c.pos)))
+		end
 	end
 	for _, c in ipairs(cells) do
 		minetest.check_for_falling(c.pos)
@@ -538,6 +567,7 @@ local function place(player, itemstack, cells)
 		for item, n in pairs(needed) do
 			inv:remove_item("main", ItemStack(item .. " " .. n))
 		end
+		if drops then give_items(player, drops) end
 		itemstack:add_wear_by_uses(USES / #cells)
 		if itemstack:is_empty() then
 			minetest.sound_play("default_tool_breaks",
@@ -559,6 +589,27 @@ local function undo_last(player, from_wand)
 	if from_wand and now - build.built_at >= CLICK_SECONDS then
 		return "Left-click undo has expired. Use the Building tab within 5 minutes of building."
 	end
+	-- Excavations must be reversible in full. A partial reversal could
+	-- flood a tunnel, bury a player or duplicate harvested material.
+	if build.drops then
+		local blocked = player_cells()
+		for _, c in ipairs(build.cells) do
+			local pos = minetest.get_position_from_hash(c.h)
+			if minetest.get_node(pos).name == "ignore" then minetest.load_area(pos) end
+			if blocked[c.h] or minetest.is_protected(pos, name) or minetest.get_node(pos).name ~= c.n then
+				return "Cannot undo. The excavation is occupied, protected or changed."
+			end
+		end
+		local inv = player:get_inventory()
+		for item, n in pairs(build.drops) do
+			if not inv:contains_item("main", ItemStack(item .. " " .. n)) then
+				return ("Undo needs %d %s back in your inventory."):format(n, item_desc(item))
+			end
+		end
+		for item, n in pairs(build.drops) do
+			inv:remove_item("main", ItemStack(item .. " " .. n))
+		end
+	end
 	table.remove(history)
 	local returned, total, skipped = {}, 0, 0
 	for _, c in ipairs(build.cells) do
@@ -571,10 +622,10 @@ local function undo_last(player, from_wand)
 		if same_block(now.name, c.n) and not minetest.is_protected(pos, name) then
 			minetest.set_node(pos, {name = c.o or "air", param2 = c.o2 or 0})
 			local item = c.item or c.n
-			returned[item] = (returned[item] or 0) + 1
+			if item ~= "air" then returned[item] = (returned[item] or 0) + 1 end
 			total = total + 1
-			minetest.log("action", ("%s digs %s at %s (building wand undo)"):format(
-				name, now.name, minetest.pos_to_string(pos)))
+			minetest.log("action", ("%s restores %s over %s at %s (building wand undo)"):format(
+				name, c.o or "air", now.name, minetest.pos_to_string(pos)))
 		else
 			skipped = skipped + 1
 		end
@@ -590,13 +641,7 @@ local function undo_last(player, from_wand)
 		minetest.check_for_falling(pos)
 	end
 	set_history(name, history)
-	if build.paid then
-		local inv = player:get_inventory()
-		for item, n in pairs(returned) do
-			local left = inv:add_item("main", ItemStack(item .. " " .. n))
-			if not left:is_empty() then minetest.add_item(player:get_pos(), left) end
-		end
-	end
+	if build.paid then give_items(player, returned) end
 	local msg = ("Undone: took back %d blocks."):format(total)
 	if skipped > 0 then
 		msg = msg .. (" %d had already been changed and were left alone."):format(skipped)
@@ -845,6 +890,174 @@ local function glaze(itemstack, player, pointed_thing)
 	return place(player, itemstack, cells), nil
 end
 
+-- Only simple terrain can be excavated. In particular a building block
+-- group alone says nothing about whether a node is safe to remove.
+local GLASS = "mcl_core:glass"
+local terrain = {}
+for _, rock in ipairs({"stone", "granite", "andesite", "diorite", "sandstone",
+		"dirt", "dirt_with_grass", "sand", "gravel", "redsand", "redsandstone"}) do
+	terrain["mcl_core:" .. rock] = true
+end
+terrain["mcl_deepslate:deepslate"] = true
+terrain["mcl_deepslate:tuff"] = true
+
+-- Width, height and length describe the usable interior. A viewing bay
+-- flares out two blocks on either side of the middle of the tunnel.
+local function excavation_plan(c)
+	local sea = c.mode == "sea"
+	local lo, hi = across(c.w)
+	local p, glass, lights = {}, 0, 0
+	local function span(f)
+		if f < 0 or f >= c.l then return 0 end
+		local edge = math.min(f, c.l - 1 - f)
+		if c.style == "Bay" then return math.min(2, edge) end
+		if c.style == "Cavern" then
+			return -math.max(0, math.min(math.floor((c.w - 1) / 2), math.floor(c.l / 3)) - edge)
+		end
+		return 0
+	end
+	local function emit(f, r, u, kind)
+		add(p, f, r, u, kind)
+		if kind == "glass" then glass = glass + 1 end
+		if kind == "light" then lights = lights + 1 end
+	end
+	for f = sea and -1 or 0, sea and c.l or c.l - 1 do
+		local extra = span(f)
+		local left, right = lo - extra, hi + extra
+		local edge = math.min(f, c.l - 1 - f)
+		-- Light both edges and add intermediate rows across broad floors.
+		local light_row = f % 6 == math.min(2, math.floor(c.l / 2))
+		local intervals = math.max(1, math.ceil((right - left) / 9))
+		local rim = sea and 1 or 0
+		for r = left - rim, right + rim do
+			local side = math.min(r - left, right - r)
+			local lit = false
+			if light_row then
+				for i = 0, intervals do
+					if r == left + math.floor(i * (right - left) / intervals) then lit = true end
+				end
+			end
+			local high = c.h
+			if c.style == "Arch" or c.style == "Cavern" then
+				local inset = c.style == "Arch" and side or math.min(side, edge)
+				high = c.h - math.max(0, math.min(c.h - 2, math.floor(c.w / 3)) - inset)
+			end
+			local pillar = c.style == "Hall" and c.w >= 5 and side == 1 and f % 5 == 2 and edge >= 1
+			if not pillar then
+				for u = -rim, high - 1 + rim do
+					if sea and (edge < 0 or side < 0 or u < 0 or u == high) then
+						emit(f, r, u, "glass")
+					elseif u == 0 and lit then
+						emit(f, r, u, "light")
+					else
+						emit(f, r, u, "clear")
+					end
+				end
+			end
+			if #p > MAX_BLOCKS then return nil end
+		end
+	end
+	return p, glass, lights
+end
+
+local neighbours = {
+	vector.new(1,0,0), vector.new(-1,0,0), vector.new(0,1,0),
+	vector.new(0,-1,0), vector.new(0,0,1), vector.new(0,0,-1),
+}
+
+local function excavate(wand, player, pointed, c)
+	if not player:get_player_control().sneak then
+		return wand, "Sneak and right-click to excavate."
+	end
+	local plan = excavation_plan(c)
+	if not plan then return wand, "Reduce the size. Excavation is limited to " .. MAX_BLOCKS .. " blocks." end
+	local name = player:get_player_name()
+	local creative = minetest.is_creative_enabled(name)
+	local have, blocked = inv_counts(player), player_cells()
+	local sea = c.mode == "sea"
+	local fwd, right = axes(player)
+	-- Click the bottom centre of a wall. A top-face click starts a sea
+	-- tunnel with its glass floor resting on the pointed block.
+	local anchor = pointed.under
+	if sea and pointed.above.y > anchor.y then anchor = vector.offset(pointed.above, 0, 1, 0) end
+	local shell, inside, removed, drops = {}, {}, {}, {}
+	local torches = creative and math.huge or have[TORCH] or 0
+	for _, cell in ipairs(plan) do
+		local pos = vector.add(vector.offset(anchor, 0, cell.u, 0),
+			vector.add(vector.multiply(fwd, sea and cell.f + 1 or cell.f), vector.multiply(right, cell.r)))
+		local hash = minetest.hash_node_position(pos)
+		local old = minetest.get_node(pos).name
+		local at = minetest.pos_to_string(pos)
+		if old == "ignore" then return wand, "Unloaded area at " .. at .. ". Try a shorter section." end
+		if blocked[hash] or minetest.is_protected(pos, name) then
+			return wand, "Player or protected area at " .. at
+		end
+		local wall = cell.kind == "glass"
+		local water = minetest.get_item_group(old, "water") > 0
+			and minetest.registered_nodes[old].liquidtype ~= "none"
+		local ore = old:match("^mcl_core:stone_with_") or old:match("^mcl_deepslate:deepslate_with_")
+		if not sea and ore then
+			-- Keep the vein intact for the player's own pickaxe.
+		elseif wall and old == GLASS then
+			-- A new section can share the previous section's end wall.
+		elseif old ~= "air" and not terrain[old] and not (sea and water) then
+			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
+		else
+			local target = wall and GLASS or "air"
+			if cell.kind == "light" and torches > 0 and minetest.registered_nodes[TORCH] then
+				local floor = minetest.get_node(vector.offset(pos, 0, -1, 0)).name
+				if sea or terrain[floor] or minetest.get_item_group(floor, "solid") > 0 then
+					target = TORCH
+					torches = torches - 1
+				end
+			end
+			if old ~= target then
+				local meta = minetest.get_meta(pos):to_table()
+				if next(meta.fields) or next(meta.inventory) or minetest.get_node_timer(pos):is_started() then
+					return wand, "Block with saved data at " .. at
+				end
+				if terrain[old] then
+					local def = minetest.registered_nodes[old]
+					if not def.diggable or (def.can_dig and not def.can_dig(pos, player)) then
+						return wand, "Cannot dig at " .. at
+					end
+					if not creative then
+						for _, drop in ipairs(minetest.get_node_drops(old, "mcl_tools:pick_iron")) do
+							local stack = ItemStack(drop)
+							local item = stack:get_name()
+							drops[item] = (drops[item] or 0) + stack:get_count()
+						end
+					end
+				end
+				removed[hash] = true
+				table.insert(wall and shell or inside, {pos = pos, name = target, param2 = target == TORCH and 1 or 0})
+			end
+		end
+	end
+	if not creative and #shell > (have[GLASS] or 0) then
+		return wand, ("Need %d clear glass blocks. You have %d."):format(#shell, have[GLASS] or 0)
+	end
+	if not sea then
+		for _, cell in ipairs(inside) do
+			for _, dir in ipairs(neighbours) do
+				local pos = vector.add(cell.pos, dir)
+				if not removed[minetest.hash_node_position(pos)] then
+					local node = minetest.get_node(pos).name
+					local def = minetest.registered_nodes[node]
+					if not def or node == "ignore" or def.liquidtype ~= "none"
+							or (dir.y == 1 and minetest.get_item_group(node, "falling_node") > 0) then
+						return wand, "Unsafe tunnel boundary at " .. minetest.pos_to_string(pos)
+					end
+				end
+			end
+		end
+	end
+	-- All six faces must be in place before any water is removed.
+	for _, cell in ipairs(inside) do table.insert(shell, cell) end
+	if #shell == 0 then return wand, "Nothing to excavate here." end
+	return place(player, wand, shell, drops)
+end
+
 local function use(itemstack, player, pointed_thing)
 	if pointed_thing.type ~= "node" or not player or not player:is_player() then
 		return itemstack
@@ -853,7 +1066,9 @@ local function use(itemstack, player, pointed_thing)
 	if rc then return rc end
 	local conf = get_conf(player)
 	local result, err
-	if conf.mode == "extend" then
+	if conf.mode == "dig" or conf.mode == "sea" then
+		result, err = excavate(itemstack, player, pointed_thing, conf)
+	elseif conf.mode == "extend" then
 		result, err = extend(itemstack, player, pointed_thing)
 	elseif conf.mode == "glaze" then
 		result, err = glaze(itemstack, player, pointed_thing)
@@ -867,7 +1082,7 @@ end
 minetest.register_tool("building_wand:wand", {
 	description = "Building Wand",
 	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground.\nUndo with left-click for 10 seconds or in the Building tab for 5 minutes.",
-	_doc_items_longdesc = "Builds walls, floors, towers, rooms, roofs, stairs, docks, walkways, street lights and fire pits from blocks in your inventory. Choose what to build in the Building tab of your inventory.",
+	_doc_items_longdesc = "Builds walls, floors, towers, rooms, roofs, stairs, docks, walkways, street lights and fire pits from blocks in your inventory. Sneak and right-click to carve underground spaces or seal a glass sea tunnel. Choose a mode in the Building tab.",
 	inventory_image = "building_wand_wand.png",
 	wield_image = "building_wand_wand.png",
 	stack_max = 1,
@@ -896,6 +1111,13 @@ minetest.register_craft({
 --------------------------------------------------------------------- tab --
 
 local function summary(player, conf)
+	if conf.mode == "dig" or conf.mode == "sea" then
+		local plan, glass, lights = excavation_plan(conf)
+		if not plan then return "Too big. Reduce the dimensions to fit " .. MAX_BLOCKS .. " blocks." end
+		local cost = glass > 0 and ("%d clear glass (have %d)"):format(glass, inv_counts(player)[GLASS] or 0)
+			or ("%d blocks to clear"):format(#plan)
+		return ("Up to %s and %d optional torches."):format(cost, lights)
+	end
 	local creative = minetest.is_creative_enabled(player:get_player_name())
 	local have = inv_counts(player)
 	local plan = plans[conf.mode](conf)
@@ -967,19 +1189,36 @@ local function build_tab(player)
 		size_fields(4.75)
 		table.insert(form, "label[0.4,5.9;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
 	else
-		table.insert(form, "label[0.4,4.1;" .. F("Build with (blocks in your inventory):") .. "]")
-		local mats = materials_of(player)
-		if #mats == 0 then
-			table.insert(form, "label[0.4,4.8;" .. F("You have no building blocks.") .. "]")
-		end
-		for i, item in ipairs(mats) do
-			if i > 20 then break end
-			local x = 0.4 + ((i - 1) % 10) * 1.1
-			local y = 4.35 + math.floor((i - 1) / 10) * 1.1
-			if item == conf.material then
-				table.insert(form, ("box[%s,%s;1.1,1.1;#3a9a3aff]"):format(x - 0.05, y - 0.05))
+		if conf.mode == "dig" or conf.mode == "sea" then
+			local hints = conf.mode == "sea" and {
+				"Inside dimensions. Bay widens by up to 4 blocks.",
+				"Clear glass seals the floor, roof, sides and ends.",
+				"Extend from inside by clicking the bottom centre glass.",
+				"Open the shared wall only once both sides are dry.",
+			} or {
+				"Arch for tunnels, Cavern for a rounded chamber.",
+				"Hall leaves stone pillars at widths of 5 or more.",
+				"Room cuts a box. Ores stay for your pickaxe.",
+				"Keep mined drops in your inventory for undo.",
+			}
+			for i, hint in ipairs(hints) do
+				table.insert(form, ("label[0.4,%s;%s]"):format(3.85 + i * 0.55, F(hint)))
 			end
-			table.insert(form, ("item_image_button[%s,%s;1,1;%s;mat_%d;]"):format(x, y, item, i))
+		else
+			table.insert(form, "label[0.4,4.1;" .. F("Build with (blocks in your inventory):") .. "]")
+			local mats = materials_of(player)
+			if #mats == 0 then
+				table.insert(form, "label[0.4,4.8;" .. F("You have no building blocks.") .. "]")
+			end
+			for i, item in ipairs(mats) do
+				if i > 20 then break end
+				local x = 0.4 + ((i - 1) % 10) * 1.1
+				local y = 4.35 + math.floor((i - 1) / 10) * 1.1
+				if item == conf.material then
+					table.insert(form, ("box[%s,%s;1.1,1.1;#3a9a3aff]"):format(x - 0.05, y - 0.05))
+				end
+				table.insert(form, ("item_image_button[%s,%s;1,1;%s;mat_%d;]"):format(x, y, item, i))
+			end
 		end
 		if #mode.sizes > 0 then size_fields(7.0) end
 		if mode.styles then
