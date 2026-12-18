@@ -940,6 +940,7 @@ terrain["mcl_deepslate:tuff"] = true
 local function is_ore(name)
 	return name:match("^mcl_core:stone_with_") or name:match("^mcl_deepslate:deepslate_with_")
 		or name == "mcl_copper:stone_with_copper" or name == "mcl_nether:quartz_ore"
+		or name == "everness:quartz_ore"
 		or name == "mcl_blackstone:nether_gold" or name == "mcl_nether:ancient_debris"
 		or name:match("^industrialtest:stone_with_") or name:match("^industrialtest:deepslate_with_")
 		or name:match("^elepower_dynamics:stone_with_") or name == "elepower_nuclear:stone_with_uranium"
