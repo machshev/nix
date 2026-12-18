@@ -28,9 +28,9 @@
 --
 -- Blocks come from your inventory (unless in creative), only into empty
 -- space (air, water, grass, ...), never into protected areas or players.
--- Left-click with the wand (or "Undo last build" in the tab) takes back
--- your last build: what was there before comes back and the blocks return
--- to your inventory. The last 10 builds can be undone, across restarts.
+-- Left-click to undo for 10 seconds, or use the Building tab for 5 minutes.
+-- Undo restores the previous nodes and refunds paid blocks. Each of the
+-- last 10 builds keeps its own deadline across restarts.
 -- Torches and campfires are only used in dedicated lighting positions.
 --
 --   .  .  diamond
@@ -467,20 +467,28 @@ end
 
 -- Undo history: each player's last UNDO_DEPTH builds, newest last, kept in
 -- mod storage so a restart doesn't lose them. A build is
---   {paid = bool, cells = {{h = hash, n = name, item = optional refund item, o = old name, o2 = old param2}}}
+--   {built_at = Unix time, paid = bool, cells = {{h = hash, n = name, item = optional refund item, o = old name, o2 = old param2}}}
 local UNDO_DEPTH = 10
+local CLICK_SECONDS = 10
+local UNDO_SECONDS = 5 * 60
 local storage = minetest.get_mod_storage()
-
-local function get_history(name)
-	return minetest.deserialize(storage:get_string("undo:" .. name)) or {}
-end
 
 local function set_history(name, history)
 	storage:set_string("undo:" .. name, #history > 0 and minetest.serialize(history) or "")
 end
 
-local function has_history(name)
-	return storage:get_string("undo:" .. name) ~= ""
+local function get_history(name, now)
+	local history = minetest.deserialize(storage:get_string("undo:" .. name)) or {}
+	local count = #history
+	for i = count, 1, -1 do
+		local t = history[i].built_at
+		-- Older saves have no timestamp, so their age can't be verified.
+		if not t or t > now or now - t >= UNDO_SECONDS then
+			table.remove(history, i)
+		end
+	end
+	if #history ~= count then set_history(name, history) end
+	return history
 end
 
 -- Panes swap between their flat and joined-up nodes as neighbours change.
@@ -514,7 +522,8 @@ local function place(player, itemstack, cells)
 		minetest.check_for_falling(c.pos)
 		if is_pane_item(c.name) and mcl_panes then mcl_panes.update_pane(c.pos) end
 	end
-	local history = get_history(name)
+	build.built_at = os.time()
+	local history = get_history(name, build.built_at)
 	table.insert(history, build)
 	while #history > UNDO_DEPTH do table.remove(history, 1) end
 	set_history(name, history)
@@ -541,11 +550,16 @@ end
 -- Take back the newest build: every block of it that's still there goes
 -- back to what was there before (air, water, grass, ...), and the blocks
 -- go back to the inventory if they were paid for.
-local function undo_last(player)
+local function undo_last(player, from_wand)
 	local name = player:get_player_name()
-	local history = get_history(name)
-	local build = table.remove(history)
-	if not build then return "Nothing to undo." end
+	local now = os.time()
+	local history = get_history(name, now)
+	local build = history[#history]
+	if not build then return "No builds to undo from the last 5 minutes." end
+	if from_wand and now - build.built_at >= CLICK_SECONDS then
+		return "Left-click undo has expired. Use the Building tab within 5 minutes of building."
+	end
+	table.remove(history)
 	local returned, total, skipped = {}, 0, 0
 	for _, c in ipairs(build.cells) do
 		local pos = minetest.get_position_from_hash(c.h)
@@ -852,7 +866,7 @@ end
 
 minetest.register_tool("building_wand:wand", {
 	description = "Building Wand",
-	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground.\nLeft-click to undo your last build.",
+	_tt_help = "Set it up in the Building tab of your inventory,\nthen right-click the ground.\nUndo with left-click for 10 seconds or in the Building tab for 5 minutes.",
 	_doc_items_longdesc = "Builds walls, floors, towers, rooms, roofs, stairs, docks, walkways, street lights and fire pits from blocks in your inventory. Choose what to build in the Building tab of your inventory.",
 	inventory_image = "building_wand_wand.png",
 	wield_image = "building_wand_wand.png",
@@ -863,7 +877,7 @@ minetest.register_tool("building_wand:wand", {
 	-- Left-click: undo. The wand never digs.
 	on_use = function(itemstack, player)
 		if player and player:is_player() then
-			minetest.chat_send_player(player:get_player_name(), undo_last(player))
+			minetest.chat_send_player(player:get_player_name(), undo_last(player, true))
 			mcl_inventory.update_inventory(player)
 		end
 		return itemstack
@@ -975,9 +989,9 @@ local function build_tab(player)
 		end
 		table.insert(form, "textarea[0.4,7.85;11.1,0.9;;;" .. F(summary(player, conf)) .. "]")
 	end
-	if has_history(player:get_player_name()) then
+	if #get_history(player:get_player_name(), os.time()) > 0 then
 		table.insert(form, "button[0.4,8.7;3.5,0.7;undo;" .. F("Undo last build") .. "]")
-		table.insert(form, "label[4.2,9.05;" .. F("(or left-click with the wand)") .. "]")
+		table.insert(form, "label[4.2,9.05;" .. F("Undo here for 5 min or left-click for 10 sec.") .. "]")
 	end
 	return table.concat(form)
 end
