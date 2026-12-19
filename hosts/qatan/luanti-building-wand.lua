@@ -177,7 +177,7 @@ local MODES = {
 	{key = "pit", label = "Fire pit", sizes = {}, styles = {"Square", "Cross"},
 		help = "A 3 x 3 surround with a lit campfire in the middle."},
 	{key = "dig", label = "Excavate", sizes = {"w", "l", "h"},
-		styles = {"Arch", "Cavern", "Hall", "Room", "Down"},
+		styles = {"Arch", "Cavern", "Hall", "Room", "Down", "Up"},
 		help = "Sneak + right-click the wall at foot level to mine forward."},
 	{key = "sea", label = "Sea tunnel", sizes = {"w", "l", "h"},
 		styles = {"Tube", "Bay"},
@@ -1110,9 +1110,15 @@ local function excavation_drops(node, pick)
 	return drops
 end
 
+local function excavation_slope(c)
+	if c.style == "Up" then return 1 end
+	if c.style == "Down" then return -1 end
+	return 0
+end
+
 -- Without enough stairs, leave the natural one-block steps intact.
 local function excavation_stairs(player, c)
-	if c.style ~= "Down" then return end
+	if excavation_slope(c) == 0 then return end
 	local have = inv_counts(player)
 	local craft = craft_cost({fence = 0, slab = 0, stair = c.w * c.l}, c.material, have)
 	if craft and ((have[c.material] or 0) >= (craft.cost[c.material] or 0)
@@ -1132,6 +1138,7 @@ end
 -- flares out two blocks on either side of the middle of the tunnel.
 local function excavation_plan(c, stair)
 	local sea = c.mode == "sea"
+	local slope = excavation_slope(c)
 	local lo, hi = across(c.w)
 	local p, glass, lights = {}, 0, 0
 	local function span(f)
@@ -1144,7 +1151,10 @@ local function excavation_plan(c, stair)
 		return 0
 	end
 	local function emit(f, r, u, kind)
-		add(p, f, r, c.style == "Down" and u - f or u, kind)
+		-- Going up, the first stair replaces the clicked foot-level block.
+		-- Going down, it replaces the floor immediately below that block.
+		local floor = slope > 0 and f + 1 or slope * f
+		add(p, f, r, u + floor, kind)
 		if kind == "glass" then glass = glass + 1 end
 		if kind == "light" then lights = lights + 1 end
 	end
@@ -1159,7 +1169,7 @@ local function excavation_plan(c, stair)
 		for r = left - rim, right + rim do
 			local side = math.min(r - left, right - r)
 			local lit = false
-			if light_row and c.style ~= "Down" then
+			if light_row and slope == 0 then
 				for i = 0, intervals do
 					if r == left + math.floor(i * (right - left) / intervals) then lit = true end
 				end
@@ -1170,16 +1180,16 @@ local function excavation_plan(c, stair)
 				high = c.h - math.max(0, math.min(c.h - 2, math.floor(c.w / 3)) - inset)
 			end
 			local pillar = c.style == "Hall" and c.w >= 5 and side == 1 and f % 5 == 2 and edge >= 1
-			if c.style == "Down" then
-				-- Clear the extra block above each riser for the return climb.
-				if f > 0 then high = high + 1 end
+			if slope ~= 0 then
+				-- Leave an extra block of headroom on the low side of each rise.
+				if (slope < 0 and f > 0) or (slope > 0 and f < c.l - 1) then high = high + 1 end
 				if stair then emit(f, r, -1, "step") end
 			end
 			if not pillar then
 				for u = -rim, high - 1 + rim do
 					if sea and (edge < 0 or side < 0 or u < 0 or u == high) then
 						emit(f, r, u, "glass")
-					elseif c.style == "Down" and light_row and side == 0 and u == 1 then
+					elseif slope ~= 0 and light_row and side == 0 and u == 1 then
 						emit(f, r, u, "light")
 						p[#p].dr = r == left and -1 or 1
 					elseif u == 0 and lit then
@@ -1289,7 +1299,7 @@ local function excavate(wand, player, pointed, c)
 			local param2, item = 0, nil
 			if cell.kind == "step" then
 				target = stair
-				param2 = minetest.dir_to_facedir(vector.multiply(fwd, -1))
+				param2 = minetest.dir_to_facedir(vector.multiply(fwd, excavation_slope(c)))
 			elseif cell.kind == "light" and (torches > 0 or torch) and minetest.registered_nodes[TORCH] then
 				local dir = cell.dr and vector.multiply(right, cell.dr) or vector.new(0, -1, 0)
 				local support = minetest.get_node(vector.add(pos, dir)).name
@@ -1438,7 +1448,7 @@ local function summary(player, conf)
 			cost = cost .. (", %d %s for stairs"):format(craft.cost[conf.material], item_desc(conf.material))
 		elseif stair then
 			cost = cost .. (", %d %s"):format(conf.w * conf.l, item_desc(stair))
-		elseif conf.style == "Down" then
+		elseif excavation_slope(conf) ~= 0 then
 			cost = cost .. ", full-block steps"
 		end
 		return ("Up to %s and %d optional torches."):format(cost, lights)
@@ -1516,7 +1526,7 @@ local function build_tab(player)
 		size_fields(4.75)
 		table.insert(form, "label[0.4,5.9;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
 	else
-		if (conf.mode == "dig" and conf.style ~= "Down") or conf.mode == "sea" then
+		if (conf.mode == "dig" and excavation_slope(conf) == 0) or conf.mode == "sea" then
 			local hints = conf.mode == "sea" and {
 				"Inside dimensions. Bay widens by up to 4 blocks.",
 				"Needs clear glass and a suitable pickaxe for any ore.",
