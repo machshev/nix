@@ -1261,13 +1261,17 @@ local function excavate(wand, player, pointed, c)
 		local doorway = openings[cell.f] and cell.r >= lo and cell.r <= hi
 			and cell.u >= 0 and cell.u < c.h
 		local hash = minetest.hash_node_position(pos)
-		local old = minetest.get_node(pos).name
+		local previous = minetest.get_node(pos)
+		local old = previous.name
 		local at = minetest.pos_to_string(pos)
 		if old == "ignore" then return wand, "Unloaded area at " .. at .. ". Try a shorter section." end
 		if blocked[hash] or minetest.is_protected(pos, name) then
 			return wand, "Player or protected area at " .. at
 		end
 		local wall = cell.kind == "glass" and not doorway
+		-- Floor and wall lights drop their inventory form. Leave circuits alone.
+		local torch = minetest.get_item_group(old, "torch") > 0
+			and not old:find("redstone_torch", 1, true)
 		local water = minetest.get_item_group(old, "water") > 0
 			and minetest.registered_nodes[old].liquidtype ~= "none"
 		local ore = ores[old]
@@ -1278,7 +1282,7 @@ local function excavate(wand, player, pointed, c)
 		elseif wall and old == GLASS then
 			-- Retain existing frames and sealed ends.
 		elseif not (doorway and old == GLASS) and old ~= "air" and not ore
-				and not terrain[old] and not (sea and water) then
+				and not terrain[old] and not torch and not (sea and water) then
 			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
 		else
 			local target = wall and GLASS or "air"
@@ -1286,14 +1290,18 @@ local function excavate(wand, player, pointed, c)
 			if cell.kind == "step" then
 				target = stair
 				param2 = minetest.dir_to_facedir(vector.multiply(fwd, -1))
-			elseif cell.kind == "light" and torches > 0 and minetest.registered_nodes[TORCH] then
+			elseif cell.kind == "light" and (torches > 0 or torch) and minetest.registered_nodes[TORCH] then
 				local dir = cell.dr and vector.multiply(right, cell.dr) or vector.new(0, -1, 0)
 				local support = minetest.get_node(vector.add(pos, dir)).name
 				if sea or terrain[support] or minetest.get_item_group(support, "solid") > 0 then
-					target = cell.dr and TORCH .. "_wall" or TORCH
-					item = TORCH
-					param2 = minetest.dir_to_wallmounted(dir)
-					torches = torches - 1
+					local light = cell.dr and TORCH .. "_wall" or TORCH
+					local facing = minetest.dir_to_wallmounted(dir)
+					if torch and previous.param2 == facing then
+						target = old
+					elseif torches > 0 and old ~= light then
+						target, item, param2 = light, TORCH, facing
+						torches = torches - 1
+					end
 				end
 			end
 			if old ~= target then
@@ -1306,7 +1314,7 @@ local function excavate(wand, player, pointed, c)
 				end
 				if doorway and old == GLASS then
 					recovered = recovered + 1
-				elseif terrain[old] or ore then
+				elseif terrain[old] or ore or torch then
 					if not def.diggable or (def.can_dig and not def.can_dig(pos, player)) then
 						return wand, "Cannot dig at " .. at
 					end
