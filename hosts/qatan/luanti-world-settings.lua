@@ -224,6 +224,49 @@ local function weather_status()
 	return text
 end
 
+-- qatan's minetest-server unit uses Restart=always, so a graceful exit
+-- saves the world and starts a fresh game process.
+local restart_form = "world_settings:restart"
+local confirmations = {}
+local restarting_until = 0
+
+local function ask_restart(name)
+	confirmations[name] = minetest.get_gametime() + 30
+	minetest.show_formspec(name, restart_form, table.concat({
+		"formspec_version[4]size[10,4]",
+		"label[0.5,0.6;Restart the game server?]",
+		"label[0.5,1.3;All players will disconnect in 10 seconds.]",
+		("label[0.5,2;Saved stack limit after restart: %d]"):format(saved_limit),
+		"button_exit[0.5,2.8;3,0.8;cancel;Cancel]",
+		"style[confirm;bgcolor=#9a3a3a]",
+		"button_exit[6,2.8;3.5,0.8;confirm;Restart server]",
+	}))
+end
+
+minetest.register_on_leaveplayer(function(player)
+	confirmations[player:get_player_name()] = nil
+end)
+
+minetest.register_on_player_receive_fields(function(player, formname, fields)
+	if formname ~= restart_form then return end
+	local name = player:get_player_name()
+	local expires = confirmations[name]
+	confirmations[name] = nil
+	if not fields.confirm or not expires or not is_admin(player) then return true end
+	local now = minetest.get_gametime()
+	if now >= expires then
+		minetest.chat_send_player(name, "Restart confirmation expired. Open World settings to try again.")
+	elseif now < restarting_until then
+		minetest.chat_send_player(name, "The server is already restarting.")
+	else
+		restarting_until = now + 10
+		minetest.log("action", "[world_settings] " .. name .. " requested a server restart")
+		minetest.chat_send_all(name .. " is restarting the game server in 10 seconds.")
+		minetest.request_shutdown("Server restarting. Reconnect in a few seconds.", true, 10)
+	end
+	return true
+end)
+
 local function build(player)
 	local form = {}
 	local y = 0.5
@@ -249,6 +292,7 @@ local function build(player)
 			x = x + 2.6
 		end
 	end
+	table.insert(form, ("button[8.2,%s;3,0.65;restart_server;Restart server...]"):format(y))
 	y = y + 0.9
 	table.insert(form, ("label[0.5,%s;Max stack size (normally 64)]"):format(y + 0.15))
 	table.insert(form, ("label[0.5,%s;Active %d. After restart %d.]"):format(y + 0.57, active_limit, saved_limit))
@@ -268,6 +312,10 @@ mcl_inventory.register_survival_inventory_tab({
 	handle = function(player, fields)
 		if not is_admin(player) then return end
 		local name = player:get_player_name()
+		if fields.restart_server then
+			ask_restart(name)
+			return
+		end
 		if fields.save_stack_max or fields.key_enter_field == "stack_max" then
 			local limit = stack_limit(fields.stack_max)
 			if not limit then
