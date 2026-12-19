@@ -7,8 +7,7 @@
 --   Pavement      a flat W x L floor on the ground
 --   Wall          L long, H high, across your view
 --   Rampart       a 2-thick wall with battlements on its far side
---   Staircase     W wide, rising or falling H forwards; uses stairs of the block if
---                 you have enough, full blocks otherwise
+--   Staircase     W wide, rising or falling H forwards; crafts matching stairs
 --   Tower         hollow W x W, H high, with a doorway, arrow slits and
 --                 battlements
 --   Room          W x L walls H high with a roof, a doorway and windows:
@@ -84,9 +83,23 @@ local function is_glass_item(name)
 end
 
 -- Stairs have no link back to their block, so read it off their recipe.
-local stair_of = {}
+local stair_of, slab_of, fence_of = {}, {}, {}
 minetest.register_on_mods_loaded(function()
 	for name, def in pairs(minetest.registered_nodes) do
+		local base = def._mcl_fences_baseitem
+		if base and (def.groups.fence or 0) > 0 and not def._mcl_fences_stickreplacer
+				and minetest.get_item_group(base, "wood") > 0 and can_copy(name) then
+			fence_of[base] = name
+		end
+		if (def.groups.slab or 0) > 0 and name:match("^mcl_stairs:slab_") and can_copy(name) then
+			for _, r in ipairs(minetest.get_all_craft_recipes(name) or {}) do
+				local a = r.items
+				if r.method == "normal" and r.width == 3 and #a == 3
+						and a[1] == a[2] and a[2] == a[3] and ItemStack(r.output):get_count() == 6 then
+					slab_of[a[1]] = name
+				end
+			end
+		end
 		if (def.groups.stair or 0) > 0 and name:match("^mcl_stairs:stair_") then
 			for _, r in ipairs(minetest.get_all_craft_recipes(name) or {}) do
 				if r.method == "normal" then
@@ -95,7 +108,7 @@ minetest.register_on_mods_loaded(function()
 						if item ~= "" then counts[item] = (counts[item] or 0) + 1 end
 					end
 					for item, n in pairs(counts) do
-						if n >= 6 and not stair_of[item] then stair_of[item] = name end
+						if n == 6 and ItemStack(r.output):get_count() == 4 and not stair_of[item] then stair_of[item] = name end
 					end
 				end
 			end
@@ -145,7 +158,7 @@ local MODES = {
 	{key = "rampart", label = "Rampart", sizes = {"l", "h"},
 		help = "A 2-thick wall with battlements on its far side."},
 	{key = "staircase", label = "Staircase", sizes = {"w", "h"},
-		styles = {"Up", "Down"}, help = "Stairs W wide rising or falling H blocks away from you."},
+		styles = {"Up", "Down"}, help = "Auto-crafts matching stairs from the selected blocks."},
 	{key = "tower", label = "Tower", sizes = {"w", "h"},
 		help = "A hollow W x W tower, H high, with a doorway and battlements."},
 	{key = "room", label = "Room", sizes = {"w", "l", "h"},
@@ -156,9 +169,9 @@ local MODES = {
 	{key = "spiral", label = "Spiral", sizes = {"h"}, styles = {"Right", "Left"},
 		help = "3 x 3 spiral with four steps per turn. Start at the near centre."},
 	{key = "dock", label = "Dock", sizes = {"w", "l", "h"}, styles = {"Pier", "T-pier"},
-		help = "Deck at click level. Height limits pile depth below it."},
-	{key = "walkway", label = "Walkway", sizes = {"w", "l", "h"}, styles = {"Railed", "Open"},
-		help = "Deck raised above the ground on pairs of stilts."},
+		help = "Auto-crafts slabs for the deck. Height limits pile depth."},
+	{key = "walkway", label = "Walkway", sizes = {"w", "l"}, styles = {"Railed", "Open"},
+		help = "Level with your feet. Stilts reach ground. Planks make fences."},
 	{key = "lamp", label = "Street light", sizes = {"h"}, styles = {"Single", "Twin"},
 		help = "A post topped with one or two torches."},
 	{key = "pit", label = "Fire pit", sizes = {}, styles = {"Square", "Cross"},
@@ -359,23 +372,26 @@ function plans.roof(c)
 	return p
 end
 
--- Dock height limits pile depth below the click. Walkways rise from ground.
+-- Dock piles have a depth limit. Walkway stilts are measured on site.
 local function deck(c)
 	local p = {}
 	local dock = c.mode == "dock"
-	local top = dock and 0 or c.h
 	local lo, hi = across(c.w)
 	for f = 0, c.l - 1 do
 		local left, right = lo, hi
 		if c.style == "T-pier" and f >= c.l - 2 then left, right = lo - 2, hi + 2 end
 		for r = left, right do
-			add(p, f, r, top)
-			if r == left or r == right then
-				local post = f % 4 == 0 or f == c.l - 1
-				if post then
-					for depth = 1, c.h do add(p, f, r, top - depth, "pile") end
+			local edge = r == left or r == right
+			local post = edge and (f % 4 == 0 or f == c.l - 1)
+			-- Keep pier posts continuous through the half-height deck.
+			add(p, f, r, 0, dock and not post and "slab" or "block")
+			if post and not dock then p[#p].stilt = true end
+			if edge then
+				if dock and post then
+					for depth = 1, c.h do add(p, f, r, -depth, "pile") end
+					add(p, f, r, 1)
 				end
-				if c.style == "Railed" or (dock and post) then add(p, f, r, top + 1) end
+				if c.style == "Railed" then add(p, f, r, 1, "fence") end
 			end
 		end
 	end
@@ -440,7 +456,7 @@ function plans.room(c)
 end
 
 local function plan_counts(plan)
-	local n = {block = 0, stair = 0, window = 0, pile = 0, torch = 0, fire = 0}
+	local n = {block = 0, stair = 0, window = 0, pile = 0, torch = 0, fire = 0, fence = 0, slab = 0}
 	for _, cell in ipairs(plan) do n[cell.kind] = n[cell.kind] + 1 end
 	return n
 end
@@ -527,7 +543,7 @@ end
 
 -- Place {pos, name, param2} cells, take the blocks from the inventory,
 -- wear the wand and remember the build for undo.
-local function place(player, itemstack, cells, drops)
+local function place(player, itemstack, cells, drops, craft)
 	local name = player:get_player_name()
 	local creative = minetest.is_creative_enabled(name)
 	local needed = {}
@@ -536,7 +552,14 @@ local function place(player, itemstack, cells, drops)
 		if item ~= "air" then needed[item] = (needed[item] or 0) + 1 end
 	end
 
-	local build = {paid = not creative, cells = {}, drops = drops}
+	if craft and (creative or not craft.convert) then craft = nil end
+	if craft then
+		needed[craft.part] = nil
+		for item, count in pairs(craft.cost) do needed[item] = (needed[item] or 0) + count end
+		drops = drops or {}
+		for item, count in pairs(craft.spare) do drops[item] = (drops[item] or 0) + count end
+	end
+	local build = {paid = not creative, cells = {}, drops = drops, ingredients = craft and needed}
 	for _, c in ipairs(cells) do
 		local old = minetest.get_node(c.pos)
 		minetest.set_node(c.pos, {name = c.name, param2 = c.param2 or 0})
@@ -622,8 +645,7 @@ local function undo_last(player, from_wand)
 	if from_wand and now - build.built_at >= CLICK_SECONDS then
 		return "Left-click undo has expired. Use the Building tab within 5 minutes of building."
 	end
-	-- Excavations must be reversible in full. A partial reversal could
-	-- flood a tunnel, bury a player or duplicate harvested material.
+	-- Excavations and auto-crafted batches must be reversible in full.
 	if build.drops then
 		if would_embed_player(build) then
 			return "Cannot undo. A restored block would trap a player."
@@ -632,7 +654,7 @@ local function undo_last(player, from_wand)
 			local pos = minetest.get_position_from_hash(c.h)
 			if minetest.get_node(pos).name == "ignore" then minetest.load_area(pos) end
 			if minetest.is_protected(pos, name) or minetest.get_node(pos).name ~= c.n then
-				return "Cannot undo. The excavation is protected or changed."
+				return "Cannot undo. The build is protected or changed."
 			end
 		end
 		local inv = player:get_inventory()
@@ -676,7 +698,7 @@ local function undo_last(player, from_wand)
 		minetest.check_for_falling(pos)
 	end
 	set_history(name, history)
-	if build.paid then give_items(player, returned) end
+	if build.paid then give_items(player, build.ingredients or returned) end
 	local msg = ("Undone: took back %d blocks."):format(total)
 	if skipped > 0 then
 		msg = msg .. (" %d had already been changed and were left alone."):format(skipped)
@@ -688,6 +710,49 @@ local function undo_last(player, from_wand)
 end
 
 ----------------------------------------------------------------- actions --
+
+-- Use matching parts first, then craft whole Mineclonia recipe batches.
+-- The preview uses the full plan. Payment uses only unobstructed cells.
+local function craft_cost(n, material, have)
+	local rail = n.fence > 0
+	local part, count
+	if rail then
+		part, count = fence_of[material], n.fence
+		if not part then return nil, "Choose planks with a matching fence." end
+	elseif n.slab > 0 then
+		part, count = slab_of[material], n.slab
+		if not part then return nil, "Choose a block with a slab recipe." end
+	elseif n.stair > 0 then
+		part, count = stair_for(material), n.stair
+		-- Keep full-block steps for materials without a stair variant.
+		if not part or part == material then return end
+	else
+		return
+	end
+	local used = math.min(count, have[part] or 0)
+	local cost, spare = {}, {}
+	if used > 0 then cost[part] = used end
+	local blocks = 0
+	local yield = n.stair > 0 and 4 or 6
+	if rail then yield = minetest.registered_nodes[part]._mcl_fences_output_amount or 3 end
+	local batches = math.ceil((count - used) / yield)
+	local extra = batches * yield + used - count
+	if extra > 0 then spare[part] = extra end
+	if rail then
+		-- Four planks and two sticks per batch. Two planks make four sticks.
+		local stick = "mcl_core:stick"
+		local sticks = math.min(2 * batches, have[stick] or 0)
+		if sticks > 0 then cost[stick] = sticks end
+		local stick_batches = math.ceil((2 * batches - sticks) / 4)
+		local left = stick_batches * 4 + sticks - 2 * batches
+		if left > 0 then spare[stick] = left end
+		blocks = batches * 4 + stick_batches * 2
+	else
+		blocks = batches * (n.stair > 0 and 6 or 3)
+	end
+	if blocks > 0 then cost[material] = blocks end
+	return {part = part, cost = cost, spare = spare, convert = batches > 0}
+end
 
 local function build_structure(itemstack, player, pointed_thing, conf)
 	local name = player:get_player_name()
@@ -706,6 +771,10 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 
 	local fwd, right = axes(player)
 	local anchor = pointed_thing.above
+	if conf.mode == "walkway" then
+		-- The player's Y is their feet. Full blocks end half a node above centre.
+		anchor = vector.new(anchor.x, math.floor(player:get_pos().y), anchor.z)
+	end
 	local blocked = player_cells()
 	local cells, supports, stopped = {}, {}, {}
 	local function direction(cell)
@@ -715,7 +784,23 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 		local pos = vector.add(anchor, vector.add(vector.multiply(fwd, cell.f),
 			vector.add(vector.multiply(right, cell.r), vector.new(0, cell.u, 0))))
 		local free = can_place(pos, name, blocked)
-		if cell.kind == "pile" then
+		if cell.stilt and free then
+			local below = vector.offset(pos, 0, -1, 0)
+			while true do
+				local node = minetest.get_node(below).name
+				local def = minetest.registered_nodes[node]
+				if node == "ignore" or not def then
+					return itemstack, "Ground below a stilt is unloaded. Move closer to the ground."
+				end
+				if not def.buildable_to and def.walkable then break end
+				if not can_place(below, name, blocked) then
+					return itemstack, "A stilt is blocked at " .. minetest.pos_to_string(below)
+				end
+				if #cells >= MAX_BLOCKS then return itemstack, "Too many stilts. Shorten the walkway." end
+				table.insert(cells, {kind = "pile", pos = below})
+				below = vector.offset(below, 0, -1, 0)
+			end
+		elseif cell.kind == "pile" then
 			local column = cell.f .. "/" .. cell.r
 			if not free then stopped[column] = true end
 			free = not stopped[column]
@@ -743,11 +828,12 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 		end
 	end
 	if #cells == 0 then return itemstack, "There's no room to build there." end
+	if #cells > MAX_BLOCKS then return itemstack, "Too many blocks. Shorten the walkway." end
 
-	-- Stairs if there are enough of them, otherwise full blocks.
 	local n = plan_counts(cells)
+	local craft, err = craft_cost(n, material, have)
+	if err then return itemstack, err end
 	local stair = stair_for(material)
-	local use_stairs = stair and (have[stair] or 0) >= n.stair
 	if conf.mode == "lamp" and (have[TORCH] or 0) < n.torch then
 		return itemstack, ("That needs %d %s."):format(n.torch, n.torch == 1 and "torch" or "torches")
 	end
@@ -770,9 +856,11 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 		end
 	end
 
-	local out, need_material = {}, 0
+	local out, need_material = {}, craft and craft.cost[material] or 0
 	for _, c in ipairs(cells) do
-		if c.kind == "stair" and use_stairs then
+		if c.kind == "slab" or c.kind == "fence" then
+			table.insert(out, {pos = c.pos, name = craft.part})
+		elseif c.kind == "stair" and stair then
 			local dir = c.df and direction(c) or fwd
 			table.insert(out, {pos = c.pos, name = stair, param2 = minetest.dir_to_facedir(dir)})
 			if stair == material then need_material = need_material + 1 end
@@ -797,7 +885,7 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 			need_material, item_desc(material), have[material] or 0)
 	end
 	if #out == 0 then return itemstack, "There's no room to build there." end
-	return place(player, itemstack, out), nil
+	return place(player, itemstack, out, nil, craft), nil
 end
 
 local function in_plane_dirs(normal)
@@ -1026,6 +1114,11 @@ end
 local function excavation_stairs(player, c)
 	if c.style ~= "Down" then return end
 	local have = inv_counts(player)
+	local craft = craft_cost({fence = 0, slab = 0, stair = c.w * c.l}, c.material, have)
+	if craft and ((have[c.material] or 0) >= (craft.cost[c.material] or 0)
+			or minetest.is_creative_enabled(player:get_player_name())) then
+		return craft.part, craft
+	end
 	for _, stack in ipairs(player:get_inventory():get_list("main")) do
 		local item = stack:get_name()
 		if minetest.get_item_group(item, "stair") > 0 and can_copy(item)
@@ -1132,7 +1225,7 @@ local function excavate(wand, player, pointed, c)
 	if not player:get_player_control().sneak then
 		return wand, "Sneak and right-click to excavate."
 	end
-	local stair = excavation_stairs(player, c)
+	local stair, craft = excavation_stairs(player, c)
 	local plan = excavation_plan(c, stair)
 	if not plan then return wand, "Reduce the size. Excavation is limited to " .. MAX_BLOCKS .. " blocks." end
 	local name = player:get_player_name()
@@ -1263,7 +1356,15 @@ local function excavate(wand, player, pointed, c)
 	for _, pick in ipairs(picks) do
 		if pick.used then inv:set_stack("main", pick.slot, pick.stack) end
 	end
-	return place(player, wand, shell, drops), message
+	-- Ores skipped during excavation can reduce the actual step count.
+	if craft then
+		local steps = 0
+		for _, cell in ipairs(shell) do
+			if cell.name == stair then steps = steps + 1 end
+		end
+		craft = craft_cost({fence = 0, slab = 0, stair = steps}, c.material, have)
+	end
+	return place(player, wand, shell, drops, craft), message
 end
 
 local function use(itemstack, player, pointed_thing)
@@ -1320,12 +1421,18 @@ minetest.register_craft({
 
 local function summary(player, conf)
 	if conf.mode == "dig" or conf.mode == "sea" then
-		local stair = excavation_stairs(player, conf)
+		local stair, craft = excavation_stairs(player, conf)
 		local plan, glass, lights = excavation_plan(conf, stair)
 		if not plan then return "Too big. Reduce the dimensions to fit " .. MAX_BLOCKS .. " blocks." end
 		local cost = glass > 0 and ("%d clear glass (have %d)"):format(glass, inv_counts(player)[GLASS] or 0)
 			or ("%d blocks to clear"):format(#plan)
-		if stair then cost = cost .. (", %d %s"):format(conf.w * conf.l, item_desc(stair)) end
+		if craft and craft.convert then
+			cost = cost .. (", %d %s for stairs"):format(craft.cost[conf.material], item_desc(conf.material))
+		elseif stair then
+			cost = cost .. (", %d %s"):format(conf.w * conf.l, item_desc(stair))
+		elseif conf.style == "Down" then
+			cost = cost .. ", full-block steps"
+		end
 		return ("Up to %s and %d optional torches."):format(cost, lights)
 	end
 	local creative = minetest.is_creative_enabled(player:get_player_name())
@@ -1339,15 +1446,16 @@ local function summary(player, conf)
 	if not mat then return "Choose a block to build with." end
 	local blocks = n.block + n.pile
 	local parts = {}
-	if n.stair > 0 then
-		local stair = stair_for(mat)
-		if stair == mat then
-			blocks = blocks + n.stair
-		elseif stair and (creative or (have[stair] or 0) >= n.stair) then
-			table.insert(parts, ("%d %s"):format(n.stair, item_desc(stair)))
-		else
-			blocks = blocks + n.stair
+	local craft, err = craft_cost(n, mat, have)
+	if err then return err end
+	if craft then
+		if creative then return ("Includes %d %s."):format(n.fence + n.slab + n.stair, item_desc(craft.part)) end
+		blocks = blocks + (craft.cost[mat] or 0)
+		for _, item in ipairs({craft.part, "mcl_core:stick"}) do
+			if craft.cost[item] then table.insert(parts, ("%d %s"):format(craft.cost[item], item_desc(item))) end
 		end
+	else
+		blocks = blocks + n.stair
 	end
 	if blocks > 0 then table.insert(parts, 1, ("%d %s"):format(blocks, item_desc(mat))) end
 	if n.window > 0 then
@@ -1359,6 +1467,7 @@ local function summary(player, conf)
 	end
 	if n.fire > 0 then table.insert(parts, "1 campfire") end
 	local text = "Needs up to " .. table.concat(parts, ", ")
+	if conf.mode == "walkway" then text = text .. " plus stilts to ground" end
 	if not creative and blocks > 0 then
 		text = text .. (" - you have %d base blocks."):format(have[mat] or 0)
 	end
@@ -1399,17 +1508,12 @@ local function build_tab(player)
 		size_fields(4.75)
 		table.insert(form, "label[0.4,5.9;" .. F(("Up to %d blocks per click."):format(EXTEND_MAX * conf.d)) .. "]")
 	else
-		if conf.mode == "dig" or conf.mode == "sea" then
+		if (conf.mode == "dig" and conf.style ~= "Down") or conf.mode == "sea" then
 			local hints = conf.mode == "sea" and {
 				"Inside dimensions. Bay widens by up to 4 blocks.",
 				"Needs clear glass and a suitable pickaxe for any ore.",
 				"Extend at the bottom centre glass or open end floor.",
 				"Dry ends open. Matching tunnels join automatically.",
-			} or conf.style == "Down" and {
-				"Length sets the number of steps. Height sets headroom.",
-				("Carry %d matching stairs for the full width."):format(conf.w * conf.l),
-				"Otherwise cuts full-block steps. Torches go on walls.",
-				"Ore uses the first suitable pickaxe in your inventory.",
 			} or {
 				"Arch for tunnels, Cavern for a rounded chamber.",
 				"Hall leaves stone pillars at widths of 5 or more.",
@@ -1420,7 +1524,9 @@ local function build_tab(player)
 				table.insert(form, ("label[0.4,%s;%s]"):format(3.85 + i * 0.55, F(hint)))
 			end
 		else
-			table.insert(form, "label[0.4,4.1;" .. F("Build with (blocks in your inventory):") .. "]")
+			local prompt = conf.mode == "dig" and "Choose blocks for stairs. Length sets steps, height sets headroom."
+				or "Build with (blocks in your inventory):"
+			table.insert(form, "label[0.4,4.1;" .. F(prompt) .. "]")
 			local mats = materials_of(player)
 			if #mats == 0 then
 				table.insert(form, "label[0.4,4.8;" .. F("You have no building blocks.") .. "]")
