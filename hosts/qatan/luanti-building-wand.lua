@@ -168,8 +168,8 @@ local MODES = {
 		help = "Door, windows and wall torches if available."},
 	{key = "roof", label = "Roof", sizes = {"w", "l"}, styles = {"Gable", "Hip"},
 		help = "Click the near wall centre. Pitch follows the footprint."},
-	{key = "spiral", label = "Spiral", sizes = {"w", "l", "h"}, styles = {"Right", "Left"},
-		help = "Start at the near centre. Flat slab corners. Minimum 3 x 3."},
+	{key = "spiral", label = "Spiral", sizes = {"w", "l", "tread", "h"}, styles = {"Right", "Left"},
+		help = "Start at the near centre. Fences add a block on each side."},
 	{key = "dock", label = "Dock", sizes = {"w", "l", "h"}, styles = {"Pier", "T-pier"},
 		help = "Auto-crafts slabs for the deck. Height limits pile depth."},
 	{key = "walkway", label = "Walkway", sizes = {"w", "l"}, styles = {"Railed", "Open"},
@@ -193,6 +193,7 @@ local MODE = {}
 for _, m in ipairs(MODES) do MODE[m.key] = m end
 
 local SIZE = {
+	tread = {label = "Stair width", min = 1, max = 15, default = 1},
 	w = {label = "Width", min = 1, max = 32, default = 5},
 	l = {label = "Length", min = 1, max = 32, default = 9},
 	h = {label = "Height", min = 1, max = 32, default = 4},
@@ -227,6 +228,11 @@ local function get_conf(player)
 	end
 	for k, v in pairs(MIN[conf.mode] or {}) do
 		conf[k] = math.max(conf[k], v)
+	end
+	if conf.mode == "spiral" then
+		local minimum = 2 * conf.tread + 1
+		conf.w, conf.l = math.max(conf.w, minimum), math.max(conf.l, minimum)
+		conf.fenced = meta:get_int("building_wand:spiral_fenced") == 1
 	end
 	if conf.material == "" then
 		conf.material = materials_of(player)[1] or ""
@@ -334,26 +340,62 @@ function plans.tower(c)
 end
 
 
--- Follow the perimeter from the near centre. Each stair rises towards
--- the next cell. A corner turns on a flush upper slab without gaining height.
+-- Follow the inner edge of each flight. Expand outwards to keep every
+-- tread the same width and fill a square landing at each turn.
 function plans.spiral(c)
-	local p = {}
+	local p, rails = {}, {}
+	local width = c.tread or 1
+	local inset = width - 1
 	local lo, hi = across(c.w)
-	local path = ring(lo, hi, c.l)
+	lo, hi = lo + inset, hi - inset
+	local depth = c.l - 2 * inset
+	local path = ring(lo, hi, depth)
 	local stride = c.style == "Left" and -1 or 1
+	local core = hi - lo == 2 and depth == 3
+	local function rail(f, r, u)
+		if not c.fenced then return end
+		local key = f .. "/" .. r .. "/" .. u
+		if rails[key] then return end
+		rails[key] = true
+		add(p, f, r, u, "fence")
+	end
 	local i = 1 - lo
 	for u = 0, c.h - 1 do
 		local a = path[i]
 		i = (i - 1 + stride) % #path + 1
 		local b = path[i]
-		facing(p, a.f, a.r, u, "stair", b.f - a.f, b.r - a.r)
-		local corner = (b.f == 0 or b.f == c.l - 1) and (b.r == lo or b.r == hi)
+		local df, dr = b.f - a.f, b.r - a.r
+		local nf, nr = -dr * stride, df * stride -- outward normal
+		local f = a.f + inset
+		for lane = 0, inset do
+			facing(p, f + nf * lane, a.r + nr * lane, u, "stair", df, dr)
+		end
+		-- Overlapping fence heights connect successive risers. Leave the
+		-- approach to the first tread and the top landing exit unobstructed.
+		for y = u, u + 1 do
+			if u > 0 then rail(f + nf * width, a.r + nr * width, y) end
+			if not core then rail(f - nf, a.r - nr, y) end
+		end
+		local corner = (b.f == 0 or b.f == depth - 1) and (b.r == lo or b.r == hi)
 		if corner or u == c.h - 1 then
-			add(p, b.f, b.r, u, "slab")
-			p[#p].upper = true
+			for along = 0, corner and inset or 0 do
+				local bf, br = b.f + inset + df * along, b.r + dr * along
+				for lane = 0, inset do
+					add(p, bf + nf * lane, br + nr * lane, u, "slab")
+					p[#p].upper = true
+				end
+				rail(bf + nf * width, br + nr * width, u + 1)
+				-- With no next flight, guard the open side of the top platform.
+				if u == c.h - 1 then rail(bf - nf, br - nr, u + 1) end
+			end
+			if corner and u < c.h - 1 then
+				for lane = 0, width do
+					rail(b.f + inset + df * width + nf * lane, b.r + dr * width + nr * lane, u + 1)
+				end
+			end
 			i = (i - 1 + stride) % #path + 1
 		end
-		if c.w == 3 and c.l == 3 then add(p, 1, 0, u) end
+		if core then add(p, inset + 1, 0, u) end
 	end
 	return p
 end
@@ -740,7 +782,7 @@ end
 
 -- Use matching parts first, then craft whole Mineclonia recipe batches.
 -- The preview uses the full plan. Payment uses only unobstructed cells.
-local function craft_cost(n, material, have)
+local function craft_cost(n, material, have, creative, spiral)
 	local cost, spare, parts = {}, {}, {}
 	local function batches(part, count, output)
 		table.insert(parts, part)
@@ -751,11 +793,20 @@ local function craft_cost(n, material, have)
 		if extra > 0 then spare[part] = extra end
 		return runs
 	end
-	local blocks = 0
+	local blocks, fence = 0, nil
 	if n.fence > 0 then
-		local part = fence_of[material]
-		if not part then return nil, "Choose planks with a matching fence." end
-		local runs = batches(part, n.fence, minetest.registered_nodes[part]._mcl_fences_output_amount or 3)
+		fence = fence_of[material]
+		if not fence and not spiral then return nil, "Choose planks with a matching fence." end
+		-- Stone stairs can use a single matching set of ready-made fences.
+		if not fence then
+			for item, count in pairs(have) do
+				if count >= n.fence and minetest.get_item_group(item, "fence") > 0
+						and can_copy(item) and (not fence or item < fence) then fence = item end
+			end
+			if creative then fence = fence_of["mcl_trees:wood_oak"] end
+			if not fence then return nil, ("Carry %d matching fences or choose planks."):format(n.fence) end
+		end
+		local runs = batches(fence, n.fence, minetest.registered_nodes[fence]._mcl_fences_output_amount or 3)
 		-- Four planks and two sticks per batch. Two planks make four sticks.
 		local stick = "mcl_core:stick"
 		local sticks = math.min(2 * runs, have[stick] or 0)
@@ -775,7 +826,7 @@ local function craft_cost(n, material, have)
 	end
 	if #parts == 0 then return end
 	if blocks > 0 then cost[material] = blocks end
-	return {parts = parts, cost = cost, spare = spare, convert = blocks > 0}
+	return {parts = parts, cost = cost, spare = spare, convert = blocks > 0, fence = fence}
 end
 
 local function build_structure(itemstack, player, pointed_thing, conf)
@@ -809,6 +860,9 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 		local pos = vector.add(anchor, vector.add(vector.multiply(fwd, cell.f),
 			vector.add(vector.multiply(right, cell.r), vector.new(0, cell.u, 0))))
 		local free = can_place(pos, name, blocked)
+		if conf.mode == "spiral" and conf.fenced and not free then
+			return itemstack, "Fenced staircase blocked at " .. minetest.pos_to_string(pos)
+		end
 		if cell.stilt and free then
 			local below = vector.offset(pos, 0, -1, 0)
 			while true do
@@ -856,7 +910,7 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 	if #cells > MAX_BLOCKS then return itemstack, "Too many blocks. Shorten the walkway." end
 
 	local n = plan_counts(cells)
-	local craft, err = craft_cost(n, material, have)
+	local craft, err = craft_cost(n, material, have, creative, conf.mode == "spiral")
 	if err then return itemstack, err end
 	local stair = stair_for(material)
 	if conf.mode == "lamp" and (have[TORCH] or 0) < n.torch then
@@ -888,7 +942,7 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 			local node = c.upper and minetest.registered_nodes[slab]._mcl_other_slab_half or slab
 			table.insert(out, {pos = c.pos, name = node, item = slab})
 		elseif c.kind == "fence" then
-			table.insert(out, {pos = c.pos, name = fence_of[material]})
+			table.insert(out, {pos = c.pos, name = craft.fence})
 		elseif c.kind == "stair" and stair then
 			local dir = c.df and direction(c) or fwd
 			table.insert(out, {pos = c.pos, name = stair, param2 = minetest.dir_to_facedir(dir)})
@@ -1494,7 +1548,7 @@ local function summary(player, conf)
 	if not can_copy(mat) then return "Choose a block to build with." end
 	local blocks = n.block + n.pile
 	local parts = {}
-	local craft, err = craft_cost(n, mat, have)
+	local craft, err = craft_cost(n, mat, have, creative, conf.mode == "spiral")
 	if err then return err end
 	if craft then
 		blocks = blocks + (craft.cost[mat] or 0)
@@ -1539,14 +1593,19 @@ local function build_tab(player)
 	end
 	table.insert(form, "label[0.4,3.6;" .. F(mode.help) .. "]")
 
+	if conf.mode == "spiral" then
+		table.insert(form, "checkbox[8.6,0.4;spiral_fenced;Fencing;" .. tostring(conf.fenced) .. "]")
+	end
 	local function size_fields(y)
 		local x = 0.4
+		local compact = #mode.sizes == 4
+		local pitch = compact and 1.8 or 2.3
 		for _, k in ipairs(mode.sizes) do
-			table.insert(form, ("field[%s,%s;2.0,0.7;%s;%s;%d]"):format(x, y, k, F(SIZE[k].label), conf[k]))
+			table.insert(form, ("field[%s,%s;%s,0.7;%s;%s;%d]"):format(x, y, pitch - 0.25, k, F(SIZE[k].label), conf[k]))
 			table.insert(form, ("field_close_on_enter[%s;false]"):format(k))
-			x = x + 2.3
+			x = x + pitch
 		end
-		table.insert(form, ("button[%s,%s;1.6,0.7;set_size;%s]"):format(x, y, F("Set")))
+		table.insert(form, ("button[%s,%s;%s,0.7;set_size;%s]"):format(x, y, compact and 1.15 or 1.6, F("Set")))
 	end
 
 	if conf.mode == "glaze" then
@@ -1624,6 +1683,9 @@ local function handle_tab(player, fields)
 		elseif i then
 			local item = materials_of(player)[i]
 			if item then set_conf(player, "material", item); changed = true end
+		elseif field == "spiral_fenced" and conf.mode == "spiral" then
+			set_conf(player, "spiral_fenced", fields[field] == "true" and 1 or 0)
+			changed = true
 		elseif field == "cycle_style" and conf.style_index then
 			set_conf(player, "style_" .. conf.mode, conf.style_index % #MODE[conf.mode].styles + 1)
 			changed = true
