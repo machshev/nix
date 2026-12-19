@@ -14,7 +14,7 @@
 --                 glass panes if you have them, else glass blocks, else
 --                 holes. Optional wall torches and flat or pitched roof
 --   Roof          gable or hip, scaled to the footprint
---   Spiral        3 x 3 staircase with clockwise or anticlockwise turns
+--   Spiral        rectangular stair flights with level corner slabs
 --   Dock          straight or T-shaped pier with piles down into water
 --   Walkway       raised deck on stilts, optionally with rails
 --   Street light  single or twin torch post
@@ -83,7 +83,7 @@ local function is_glass_item(name)
 end
 
 -- Stairs have no link back to their block, so read it off their recipe.
-local stair_of, slab_of, fence_of = {}, {}, {}
+local stair_of, slab_of, fence_of, stair_base = {}, {}, {}, {}
 minetest.register_on_mods_loaded(function()
 	for name, def in pairs(minetest.registered_nodes) do
 		local base = def._mcl_fences_baseitem
@@ -108,7 +108,9 @@ minetest.register_on_mods_loaded(function()
 						if item ~= "" then counts[item] = (counts[item] or 0) + 1 end
 					end
 					for item, n in pairs(counts) do
-						if n == 6 and ItemStack(r.output):get_count() == 4 and not stair_of[item] then stair_of[item] = name end
+						if n == 6 and ItemStack(r.output):get_count() == 4 and not stair_of[item] then
+							stair_of[item], stair_base[name] = name, item
+						end
 					end
 				end
 			end
@@ -166,8 +168,8 @@ local MODES = {
 		help = "Door, windows and wall torches if available."},
 	{key = "roof", label = "Roof", sizes = {"w", "l"}, styles = {"Gable", "Hip"},
 		help = "Click the near wall centre. Pitch follows the footprint."},
-	{key = "spiral", label = "Spiral", sizes = {"h"}, styles = {"Right", "Left"},
-		help = "3 x 3 spiral with four steps per turn. Start at the near centre."},
+	{key = "spiral", label = "Spiral", sizes = {"w", "l", "h"}, styles = {"Right", "Left"},
+		help = "Start at the near centre. Flat slab corners. Minimum 3 x 3."},
 	{key = "dock", label = "Dock", sizes = {"w", "l", "h"}, styles = {"Pier", "T-pier"},
 		help = "Auto-crafts slabs for the deck. Height limits pile depth."},
 	{key = "walkway", label = "Walkway", sizes = {"w", "l"}, styles = {"Railed", "Open"},
@@ -196,9 +198,15 @@ local SIZE = {
 	h = {label = "Height", min = 1, max = 32, default = 4},
 	d = {label = "Layers", min = 1, max = 16, default = 1},
 }
-local MIN = {dig = {w = 3, h = 2}, sea = {w = 3, h = 2, l = 3},
+local MIN = {spiral = {w = 3, l = 3}, dig = {w = 3, h = 2}, sea = {w = 3, h = 2, l = 3},
 	dock = {w = 3, l = 3}, walkway = {w = 3}, roof = {w = 3, l = 3},
 	tower = {w = 3, h = 3}, room = {w = 3, l = 3, h = 3}, rampart = {h = 2}}
+
+-- Keep the compact spiral independent of the last wall or floor size.
+local function size_key(mode, k)
+	if mode == "spiral" and (k == "w" or k == "l") then return "spiral_" .. k end
+	return k
+end
 
 local function get_conf(player)
 	local meta = player:get_meta()
@@ -213,8 +221,9 @@ local function get_conf(player)
 		conf.style = styles[conf.style_index]
 	end
 	for k, s in pairs(SIZE) do
-		local v = meta:get_int("building_wand:" .. k)
-		conf[k] = v > 0 and v or s.default
+		local key = size_key(conf.mode, k)
+		local v = meta:get_int("building_wand:" .. key)
+		conf[k] = v > 0 and v or (key ~= k and 3 or s.default)
 	end
 	for k, v in pairs(MIN[conf.mode] or {}) do
 		conf[k] = math.max(conf[k], v)
@@ -325,20 +334,38 @@ function plans.tower(c)
 end
 
 
--- One stair per side, with a level landing to turn each corner.
+-- Follow the perimeter from the near centre. Each stair rises towards
+-- the next cell. A corner turns on a flush upper slab without gaining height.
 function plans.spiral(c)
 	local p = {}
-	local side = c.style == "Left" and -1 or 1
-	local path = {{0, 0}, {0, side}, {1, side}, {2, side},
-		{2, 0}, {2, -side}, {1, -side}, {0, -side}}
+	local lo, hi = across(c.w)
+	local path = ring(lo, hi, c.l)
+	local stride = c.style == "Left" and -1 or 1
+	local i = 1 - lo
 	for u = 0, c.h - 1 do
-		local i = (u % 4) * 2 + 1
-		local a, b = path[i], path[i + 1]
-		facing(p, a[1], a[2], u, "stair", b[1] - a[1], b[2] - a[2])
-		add(p, b[1], b[2], u)
-		add(p, 1, 0, u)
+		local a = path[i]
+		i = (i - 1 + stride) % #path + 1
+		local b = path[i]
+		facing(p, a.f, a.r, u, "stair", b.f - a.f, b.r - a.r)
+		local corner = (b.f == 0 or b.f == c.l - 1) and (b.r == lo or b.r == hi)
+		if corner or u == c.h - 1 then
+			add(p, b.f, b.r, u, "slab")
+			p[#p].upper = true
+			i = (i - 1 + stride) % #path + 1
+		end
+		if c.w == 3 and c.l == 3 then add(p, 1, 0, u) end
 	end
 	return p
+end
+
+local function build_material(conf)
+	if conf.mode == "spiral" then
+		-- A selected stair supplies treads, never the post or landings.
+		local base = stair_base[conf.material] or conf.material
+		if not stair_of[base] or not slab_of[base] then return nil end
+		return base
+	end
+	return conf.material
 end
 
 local function roof(p, c, base)
@@ -554,7 +581,7 @@ local function place(player, itemstack, cells, drops, craft)
 
 	if craft and (creative or not craft.convert) then craft = nil end
 	if craft then
-		needed[craft.part] = nil
+		for _, part in ipairs(craft.parts) do needed[part] = nil end
 		for item, count in pairs(craft.cost) do needed[item] = (needed[item] or 0) + count end
 		drops = drops or {}
 		for item, count in pairs(craft.spare) do drops[item] = (drops[item] or 0) + count end
@@ -714,50 +741,48 @@ end
 -- Use matching parts first, then craft whole Mineclonia recipe batches.
 -- The preview uses the full plan. Payment uses only unobstructed cells.
 local function craft_cost(n, material, have)
-	local rail = n.fence > 0
-	local part, count
-	if rail then
-		part, count = fence_of[material], n.fence
-		if not part then return nil, "Choose planks with a matching fence." end
-	elseif n.slab > 0 then
-		part, count = slab_of[material], n.slab
-		if not part then return nil, "Choose a block with a slab recipe." end
-	elseif n.stair > 0 then
-		part, count = stair_for(material), n.stair
-		-- Keep full-block steps for materials without a stair variant.
-		if not part or part == material then return end
-	else
-		return
+	local cost, spare, parts = {}, {}, {}
+	local function batches(part, count, output)
+		table.insert(parts, part)
+		local used = math.min(count, have[part] or 0)
+		if used > 0 then cost[part] = used end
+		local runs = math.ceil((count - used) / output)
+		local extra = runs * output + used - count
+		if extra > 0 then spare[part] = extra end
+		return runs
 	end
-	local used = math.min(count, have[part] or 0)
-	local cost, spare = {}, {}
-	if used > 0 then cost[part] = used end
 	local blocks = 0
-	local yield = n.stair > 0 and 4 or 6
-	if rail then yield = minetest.registered_nodes[part]._mcl_fences_output_amount or 3 end
-	local batches = math.ceil((count - used) / yield)
-	local extra = batches * yield + used - count
-	if extra > 0 then spare[part] = extra end
-	if rail then
+	if n.fence > 0 then
+		local part = fence_of[material]
+		if not part then return nil, "Choose planks with a matching fence." end
+		local runs = batches(part, n.fence, minetest.registered_nodes[part]._mcl_fences_output_amount or 3)
 		-- Four planks and two sticks per batch. Two planks make four sticks.
 		local stick = "mcl_core:stick"
-		local sticks = math.min(2 * batches, have[stick] or 0)
+		local sticks = math.min(2 * runs, have[stick] or 0)
 		if sticks > 0 then cost[stick] = sticks end
-		local stick_batches = math.ceil((2 * batches - sticks) / 4)
-		local left = stick_batches * 4 + sticks - 2 * batches
+		local stick_batches = math.ceil((2 * runs - sticks) / 4)
+		local left = stick_batches * 4 + sticks - 2 * runs
 		if left > 0 then spare[stick] = left end
-		blocks = batches * 4 + stick_batches * 2
-	else
-		blocks = batches * (n.stair > 0 and 6 or 3)
+		blocks = runs * 4 + stick_batches * 2
 	end
+	if n.slab > 0 then
+		local slab = slab_of[material]
+		if not slab then return nil, "Choose a block with a slab recipe." end
+		blocks = blocks + batches(slab, n.slab, 6) * 3
+	end
+	if n.stair > 0 and stair_of[material] then
+		blocks = blocks + batches(stair_of[material], n.stair, 4) * 6
+	end
+	if #parts == 0 then return end
 	if blocks > 0 then cost[material] = blocks end
-	return {part = part, cost = cost, spare = spare, convert = batches > 0}
+	return {parts = parts, cost = cost, spare = spare, convert = blocks > 0}
 end
 
 local function build_structure(itemstack, player, pointed_thing, conf)
 	local name = player:get_player_name()
 	local creative = minetest.is_creative_enabled(name)
-	local material = conf.material
+	local material = build_material(conf)
+	if not material then return itemstack, "Choose a material with matching stairs and slabs." end
 	if not can_copy(material) then
 		return itemstack, "Choose a block to build with in the Building tab."
 	end
@@ -858,8 +883,12 @@ local function build_structure(itemstack, player, pointed_thing, conf)
 
 	local out, need_material = {}, craft and craft.cost[material] or 0
 	for _, c in ipairs(cells) do
-		if c.kind == "slab" or c.kind == "fence" then
-			table.insert(out, {pos = c.pos, name = craft.part})
+		if c.kind == "slab" then
+			local slab = slab_of[material]
+			local node = c.upper and minetest.registered_nodes[slab]._mcl_other_slab_half or slab
+			table.insert(out, {pos = c.pos, name = node, item = slab})
+		elseif c.kind == "fence" then
+			table.insert(out, {pos = c.pos, name = fence_of[material]})
 		elseif c.kind == "stair" and stair then
 			local dir = c.df and direction(c) or fwd
 			table.insert(out, {pos = c.pos, name = stair, param2 = minetest.dir_to_facedir(dir)})
@@ -1123,7 +1152,7 @@ local function excavation_stairs(player, c)
 	local craft = craft_cost({fence = 0, slab = 0, stair = c.w * c.l}, c.material, have)
 	if craft and ((have[c.material] or 0) >= (craft.cost[c.material] or 0)
 			or minetest.is_creative_enabled(player:get_player_name())) then
-		return craft.part, craft
+		return stair_of[c.material], craft
 	end
 	for _, stack in ipairs(player:get_inventory():get_list("main")) do
 		local item = stack:get_name()
@@ -1460,18 +1489,19 @@ local function summary(player, conf)
 		return ("Too big: %d blocks, the most is %d."):format(#plan, MAX_BLOCKS)
 	end
 	local n = plan_counts(plan)
-	local mat = can_copy(conf.material) and conf.material
-	if not mat then return "Choose a block to build with." end
+	local mat = build_material(conf)
+	if not mat then return "Choose a material with matching stairs and slabs." end
+	if not can_copy(mat) then return "Choose a block to build with." end
 	local blocks = n.block + n.pile
 	local parts = {}
 	local craft, err = craft_cost(n, mat, have)
 	if err then return err end
 	if craft then
-		if creative then return ("Includes %d %s."):format(n.fence + n.slab + n.stair, item_desc(craft.part)) end
 		blocks = blocks + (craft.cost[mat] or 0)
-		for _, item in ipairs({craft.part, "mcl_core:stick"}) do
-			if craft.cost[item] then table.insert(parts, ("%d %s"):format(craft.cost[item], item_desc(item))) end
+		for item, count in pairs(craft.cost) do
+			if item ~= mat then table.insert(parts, ("%d %s"):format(count, item_desc(item))) end
 		end
+		table.sort(parts)
 	else
 		blocks = blocks + n.stair
 	end
@@ -1583,7 +1613,7 @@ local function handle_tab(player, fields)
 			local s = SIZE[k]
 			local min = (MIN[conf.mode] or {})[k] or s.min
 			v = math.max(min, math.min(s.max, math.floor(v)))
-			if v ~= conf[k] then set_conf(player, k, v); changed = true end
+			if v ~= conf[k] then set_conf(player, size_key(conf.mode, k), v); changed = true end
 		end
 	end
 	for field in pairs(fields) do
