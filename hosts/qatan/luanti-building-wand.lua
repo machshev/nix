@@ -1314,6 +1314,14 @@ local function open_sea_end(c, position, f, outward)
 	return framed or not glass
 end
 
+local function ground_plant(node)
+	local def = minetest.registered_nodes[node]
+	if not def or def.walkable or def.liquidtype ~= "none" then return false end
+	local g = def.groups
+	return (g.double_plant or 0) > 0 or ((g.plant or 0) > 0
+		and ((g.attached_node or 0) > 0 or (g.supported_node or 0) > 0))
+end
+
 local function excavate(wand, player, pointed, c)
 	if not player:get_player_control().sneak then
 		return wand, "Sneak and right-click to excavate."
@@ -1374,6 +1382,9 @@ local function excavate(wand, player, pointed, c)
 			skipped = skipped + 1
 		elseif wall and old == GLASS then
 			-- Retain existing frames and sealed ends.
+		elseif not sea and cell.kind ~= "step" and ground_plant(old) then
+			-- Dig only the support. check_for_falling handles the plant
+			-- (including both halves of a large fern) if it loses its base.
 		elseif not (doorway and old == GLASS) and old ~= "air" and not ore
 				and not terrain[old] and not torch and not (sea and water) then
 			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
@@ -1439,9 +1450,14 @@ local function excavate(wand, player, pointed, c)
 				if not removed[minetest.hash_node_position(pos)] then
 					local node = minetest.get_node(pos).name
 					local def = minetest.registered_nodes[node]
-					if not def or node == "ignore" or def.liquidtype ~= "none"
-							or (dir.y == 1 and minetest.get_item_group(node, "falling_node") > 0) then
-						return wand, "Unsafe tunnel boundary at " .. minetest.pos_to_string(pos)
+					if node == "ignore" then
+						return wand, "Unloaded tunnel edge at " .. minetest.pos_to_string(pos) .. ". Try a shorter section."
+					elseif not def then
+						return wand, "Unknown block " .. node .. " at tunnel edge " .. minetest.pos_to_string(pos)
+					elseif def.liquidtype ~= "none" then
+						return wand, "Liquid at tunnel edge: " .. item_desc(node) .. " at " .. minetest.pos_to_string(pos)
+					elseif dir.y == 1 and minetest.get_item_group(node, "falling_node") > 0 then
+						return wand, item_desc(node) .. " at " .. minetest.pos_to_string(pos) .. " could fall into the tunnel."
 					end
 				end
 			end
