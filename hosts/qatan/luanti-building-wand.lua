@@ -1107,6 +1107,27 @@ local neighbours = {
 	vector.new(0,-1,0), vector.new(0,0,1), vector.new(0,0,-1),
 }
 
+-- Check the entire doorway one block beyond the end. Only dismantle
+-- existing glass when two matching frames identify a tunnel.
+local function open_sea_end(c, position, f, outward)
+	local lo, hi = across(c.w)
+	local framed, glass = true, false
+	for r = lo - 1, hi + 1 do
+		for u = -1, c.h do
+			local beyond = minetest.get_node(position(f + outward, r, u)).name
+			local here = minetest.get_node(position(f, r, u)).name
+			if r < lo or r > hi or u < 0 or u == c.h then
+				if beyond ~= GLASS or here ~= GLASS then framed = false end
+			elseif beyond ~= "air" and beyond ~= TORCH then
+				return false
+			elseif here == GLASS then
+				glass = true
+			end
+		end
+	end
+	return framed or not glass
+end
+
 local function excavate(wand, player, pointed, c)
 	if not player:get_player_control().sneak then
 		return wand, "Sneak and right-click to excavate."
@@ -1122,15 +1143,30 @@ local function excavate(wand, player, pointed, c)
 	-- Click the bottom centre of a wall. A top-face click starts a sea
 	-- tunnel with its glass floor resting on the pointed block.
 	local anchor = pointed.under
-	if sea and pointed.above.y > anchor.y then anchor = vector.offset(pointed.above, 0, 1, 0) end
+	if sea and pointed.above.y > anchor.y then
+		-- An open tunnel can be extended by clicking its glass floor.
+		anchor = minetest.get_node(anchor).name == GLASS and pointed.above
+			or vector.offset(pointed.above, 0, 1, 0)
+	end
+	local function position(f, r, u)
+		return vector.add(vector.offset(anchor, 0, u, 0),
+			vector.add(vector.multiply(fwd, sea and f + 1 or f), vector.multiply(right, r)))
+	end
+	local openings, recovered = {}, 0
+	local lo, hi = across(c.w)
+	if sea then
+		openings[-1] = open_sea_end(c, position, -1, -1)
+		openings[c.l] = open_sea_end(c, position, c.l, 1)
+	end
 	local shell, inside, removed, drops = {}, {}, {}, {}
 	local inv = player:get_inventory()
 	local picks = not creative and excavation_picks(inv) or {}
 	local skipped = 0
 	local torches = creative and math.huge or have[TORCH] or 0
 	for _, cell in ipairs(plan) do
-		local pos = vector.add(vector.offset(anchor, 0, cell.u, 0),
-			vector.add(vector.multiply(fwd, sea and cell.f + 1 or cell.f), vector.multiply(right, cell.r)))
+		local pos = position(cell.f, cell.r, cell.u)
+		local doorway = openings[cell.f] and cell.r >= lo and cell.r <= hi
+			and cell.u >= 0 and cell.u < c.h
 		local hash = minetest.hash_node_position(pos)
 		local old = minetest.get_node(pos).name
 		local at = minetest.pos_to_string(pos)
@@ -1138,7 +1174,7 @@ local function excavate(wand, player, pointed, c)
 		if blocked[hash] or minetest.is_protected(pos, name) then
 			return wand, "Player or protected area at " .. at
 		end
-		local wall = cell.kind == "glass"
+		local wall = cell.kind == "glass" and not doorway
 		local water = minetest.get_item_group(old, "water") > 0
 			and minetest.registered_nodes[old].liquidtype ~= "none"
 		local ore = ores[old]
@@ -1147,8 +1183,9 @@ local function excavate(wand, player, pointed, c)
 			if sea then return wand, "Need a suitable pickaxe for " .. item_desc(old) .. " at " .. at end
 			skipped = skipped + 1
 		elseif wall and old == GLASS then
-			-- A new section can share the previous section's end wall.
-		elseif old ~= "air" and not ore and not terrain[old] and not (sea and water) then
+			-- Retain existing frames and sealed ends.
+		elseif not (doorway and old == GLASS) and old ~= "air" and not ore
+				and not terrain[old] and not (sea and water) then
 			return wand, "Cannot excavate " .. item_desc(old) .. " at " .. at
 		else
 			local target = wall and GLASS or "air"
@@ -1174,7 +1211,9 @@ local function excavate(wand, player, pointed, c)
 				if next(meta.fields) or next(meta.inventory) or (not resting and minetest.get_node_timer(pos):is_started()) then
 					return wand, "Block with saved data at " .. at
 				end
-				if terrain[old] or ore then
+				if doorway and old == GLASS then
+					recovered = recovered + 1
+				elseif terrain[old] or ore then
 					if not def.diggable or (def.can_dig and not def.can_dig(pos, player)) then
 						return wand, "Cannot dig at " .. at
 					end
@@ -1192,8 +1231,12 @@ local function excavate(wand, player, pointed, c)
 			end
 		end
 	end
-	if not creative and #shell > (have[GLASS] or 0) then
-		return wand, ("Need %d clear glass blocks. You have %d."):format(#shell, have[GLASS] or 0)
+	-- Reuse shared glass without charging or refunding it on undo.
+	local reused = math.min(recovered, #shell)
+	for i = 1, reused do shell[i].item = "air" end
+	if not creative and recovered > reused then drops[GLASS] = recovered - reused end
+	if not creative and #shell - reused > (have[GLASS] or 0) then
+		return wand, ("Need %d clear glass blocks. You have %d."):format(#shell - reused, have[GLASS] or 0)
 	end
 	if not sea then
 		for _, cell in ipairs(inside) do
@@ -1210,7 +1253,7 @@ local function excavate(wand, player, pointed, c)
 			end
 		end
 	end
-	-- All six faces must be in place before any water is removed.
+	-- Finish the shell before clearing the passage and joins.
 	for _, cell in ipairs(inside) do table.insert(shell, cell) end
 	local message
 	if skipped > 0 then
@@ -1360,8 +1403,8 @@ local function build_tab(player)
 			local hints = conf.mode == "sea" and {
 				"Inside dimensions. Bay widens by up to 4 blocks.",
 				"Needs clear glass and a suitable pickaxe for any ore.",
-				"Extend from inside by clicking the bottom centre glass.",
-				"Open the shared wall only once both sides are dry.",
+				"Extend at the bottom centre glass or open end floor.",
+				"Dry ends open. Matching tunnels join automatically.",
 			} or conf.style == "Down" and {
 				"Length sets the number of steps. Height sets headroom.",
 				("Carry %d matching stairs for the full width."):format(conf.w * conf.l),
