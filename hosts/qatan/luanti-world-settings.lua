@@ -1,7 +1,6 @@
 -- A "World settings" tab in the survival inventory, for players with the
 -- server privilege, to change world rules and weather without commands.
--- Changes take effect at once, are announced in chat, and are kept in mod
--- storage, so they survive restarts.
+-- Rules and weather take effect at once. The stack limit applies on restart.
 --
 -- World rules:
 --   Fall damage      off: falling never hurts players
@@ -21,14 +20,20 @@
 --                    if rain is off too
 --   Buttons to switch to any enabled weather straight away.
 --
--- It also raises the stack size of everything that stacks to 64 to 256.
--- That can't be a toggle: item definitions are fixed once the server has
--- started.
+-- Only items normally stacking to 64 use the configurable limit.
 
 local F = minetest.formspec_escape
 local storage = minetest.get_mod_storage()
 
-local STACK_MAX = 256
+local function stack_limit(value)
+	local n = value and value:match("^%d+$") and tonumber(value)
+	if n and n >= 1 and n <= 65535 then return n end
+end
+
+-- Item definitions are sent to clients at connection time. Keep the live
+-- limit fixed until restart so all clients agree with the server.
+local active_limit = stack_limit(storage:get_string("stack_max")) or 256
+local saved_limit = active_limit
 
 local fix_weather -- defined below
 
@@ -187,13 +192,13 @@ end
 minetest.register_on_mods_loaded(function()
 	for name, def in pairs(minetest.registered_items) do
 		if def.stack_max == 64 then
-			minetest.override_item(name, {stack_max = STACK_MAX})
+			minetest.override_item(name, {stack_max = active_limit})
 		end
 	end
 end)
 
 -- The tab.
-local ROW_H = 1.0
+local ROW_H = 0.95
 
 local function setting_row(s, y)
 	local on = get(s.key)
@@ -244,9 +249,12 @@ local function build(player)
 			x = x + 2.6
 		end
 	end
-	y = y + 1.1
-	table.insert(form, ("label[0.5,%s;%s]"):format(y,
-		F("Items that stacked to 64 now stack to " .. STACK_MAX .. ".")))
+	y = y + 0.9
+	table.insert(form, ("label[0.5,%s;Max stack size (normally 64)]"):format(y + 0.15))
+	table.insert(form, ("label[0.5,%s;Active %d. After restart %d.]"):format(y + 0.57, active_limit, saved_limit))
+	table.insert(form, ("field[7.0,%s;1.8,0.7;stack_max;;%d]"):format(y, saved_limit))
+	table.insert(form, "field_close_on_enter[stack_max;false]")
+	table.insert(form, ("button[9.0,%s;2.2,0.7;save_stack_max;Save]"):format(y))
 	return table.concat(form)
 end
 
@@ -260,6 +268,21 @@ mcl_inventory.register_survival_inventory_tab({
 	handle = function(player, fields)
 		if not is_admin(player) then return end
 		local name = player:get_player_name()
+		if fields.save_stack_max or fields.key_enter_field == "stack_max" then
+			local limit = stack_limit(fields.stack_max)
+			if not limit then
+				minetest.chat_send_player(name, "Enter a whole number from 1 to 65535.")
+				return
+			end
+			if limit ~= saved_limit then
+				storage:set_string("stack_max", tostring(limit))
+				saved_limit = limit
+				minetest.log("action", ("[world_settings] %s set the next stack limit to %d"):format(name, limit))
+				minetest.chat_send_all(("After the next server restart, items normally stacking to 64 will stack to %d."):format(limit))
+			end
+			mcl_inventory.update_inventory(player)
+			return
+		end
 		for field in pairs(fields) do
 			local key = field:match("^toggle_(.+)$")
 			local s = key and by_key[key]

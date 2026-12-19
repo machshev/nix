@@ -199,7 +199,7 @@
     '';
 
     # Admin-only "World settings" inventory tab (fall damage, keep inventory,
-    # mob damage, weather) and 256-item stacks; see the Lua file.
+    # mob damage, weather and stack limit); see the Lua file.
     world_settings = pkgs.runCommand "world_settings" {} ''
       mkdir $out
       cat > $out/mod.conf <<EOF
