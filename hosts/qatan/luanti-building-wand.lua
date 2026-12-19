@@ -1314,6 +1314,47 @@ local function open_sea_end(c, position, f, outward)
 	return framed or not glass
 end
 
+local function collect_drops(drops, node, pick)
+	for _, drop in ipairs(excavation_drops(node, pick)) do
+		local stack = ItemStack(drop)
+		local item = stack:get_name()
+		drops[item] = (drops[item] or 0) + stack:get_count()
+	end
+end
+
+local sealable = {
+	["mcl_core:water_source"] = true, ["mcl_core:water_flowing"] = true,
+	["mcl_core:lava_source"] = true, ["mcl_core:lava_flowing"] = true,
+}
+
+-- Reusing a mined block costs nothing on placement or undo. Undo already
+-- restores the rock it came from. Reserve stair ingredients before spending.
+local function fund_supports(shell, drops, have, craft, creative)
+	local rock = {"mcl_core:cobble", "mcl_deepslate:deepslate_cobbled"}
+	local function take(stock)
+		for _, block in ipairs(rock) do
+			local reserved = stock == have and craft and craft.cost[block] or 0
+			local count = stock[block] or 0
+			if count > reserved then
+				stock[block] = count > 1 and count - 1 or nil
+				return block
+			end
+		end
+	end
+	for i, cell in ipairs(shell) do
+		cell.name = creative and rock[1] or take(drops)
+		if cell.name then
+			cell.item = "air"
+		else
+			cell.name = take(have)
+		end
+		if not cell.name then
+			return ("Need %d more cobblestone or cobbled deepslate to shore up %s at %s.")
+				:format(#shell - i + 1, item_desc(minetest.get_node(cell.pos).name), minetest.pos_to_string(cell.pos))
+		end
+	end
+end
+
 local function ground_plant(node)
 	local def = minetest.registered_nodes[node]
 	if not def or def.walkable or def.liquidtype ~= "none" then return false end
@@ -1423,11 +1464,7 @@ local function excavate(wand, player, pointed, c)
 						return wand, "Cannot dig at " .. at
 					end
 					if not creative then
-						for _, drop in ipairs(excavation_drops(old, pick)) do
-							local stack = ItemStack(drop)
-							local item = stack:get_name()
-							drops[item] = (drops[item] or 0) + stack:get_count()
-						end
+						collect_drops(drops, old, pick)
 					end
 				end
 				removed[hash] = true
@@ -1443,25 +1480,52 @@ local function excavate(wand, player, pointed, c)
 	if not creative and #shell - reused > (have[GLASS] or 0) then
 		return wand, ("Need %d clear glass blocks. You have %d."):format(#shell - reused, have[GLASS] or 0)
 	end
+	-- Ores skipped during excavation can reduce the actual step count.
+	if craft then
+		local steps = 0
+		for _, cell in ipairs(inside) do
+			if cell.name == stair then steps = steps + 1 end
+		end
+		craft = craft_cost({fence = 0, slab = 0, stair = steps}, c.material, have)
+	end
 	if not sea then
 		for _, cell in ipairs(inside) do
 			for _, dir in ipairs(neighbours) do
 				local pos = vector.add(cell.pos, dir)
-				if not removed[minetest.hash_node_position(pos)] then
+				local hash = minetest.hash_node_position(pos)
+				if not removed[hash] then
 					local node = minetest.get_node(pos).name
 					local def = minetest.registered_nodes[node]
 					if node == "ignore" then
 						return wand, "Unloaded tunnel edge at " .. minetest.pos_to_string(pos) .. ". Try a shorter section."
 					elseif not def then
 						return wand, "Unknown block " .. node .. " at tunnel edge " .. minetest.pos_to_string(pos)
-					elseif def.liquidtype ~= "none" then
-						return wand, "Liquid at tunnel edge: " .. item_desc(node) .. " at " .. minetest.pos_to_string(pos)
-					elseif dir.y == 1 and minetest.get_item_group(node, "falling_node") > 0 then
-						return wand, item_desc(node) .. " at " .. minetest.pos_to_string(pos) .. " could fall into the tunnel."
+					elseif def.liquidtype ~= "none"
+							or (dir.y == 1 and minetest.get_item_group(node, "falling_node") > 0) then
+						local at = minetest.pos_to_string(pos)
+						if blocked[hash] or minetest.is_protected(pos, name) then
+							return wand, "Player or protected area at " .. at
+						end
+						if not sealable[node] and not (terrain[node] and def.diggable
+								and (not def.can_dig or def.can_dig(pos, player))) then
+							return wand, "Cannot shore up " .. item_desc(node) .. " at " .. at
+						end
+						local meta = minetest.get_meta(pos):to_table()
+						if next(meta.fields) or next(meta.inventory) or minetest.get_node_timer(pos):is_started() then
+							return wand, "Block with saved data at " .. at
+						end
+						if #inside + #shell >= MAX_BLOCKS then
+							return wand, "Tunnel with supports exceeds " .. MAX_BLOCKS .. " blocks. Try a shorter section."
+						end
+						if not creative and terrain[node] then collect_drops(drops, node) end
+						removed[hash] = true
+						table.insert(shell, {pos = pos})
 					end
 				end
 			end
 		end
+		local err = fund_supports(shell, drops, have, craft, creative)
+		if err then return wand, err end
 	end
 	-- Finish the shell before clearing the passage and joins.
 	for _, cell in ipairs(inside) do table.insert(shell, cell) end
@@ -1472,14 +1536,6 @@ local function excavate(wand, player, pointed, c)
 	if #shell == 0 then return wand, message or "Nothing to excavate here." end
 	for _, pick in ipairs(picks) do
 		if pick.used then inv:set_stack("main", pick.slot, pick.stack) end
-	end
-	-- Ores skipped during excavation can reduce the actual step count.
-	if craft then
-		local steps = 0
-		for _, cell in ipairs(shell) do
-			if cell.name == stair then steps = steps + 1 end
-		end
-		craft = craft_cost({fence = 0, slab = 0, stair = steps}, c.material, have)
 	end
 	return place(player, wand, shell, drops, craft), message
 end
@@ -1641,7 +1697,7 @@ local function build_tab(player)
 				"Arch for tunnels, Cavern for a rounded chamber.",
 				"Hall leaves stone pillars at widths of 5 or more.",
 				"Ore uses the first suitable pickaxe in your inventory.",
-				"Keep mined drops in your inventory for undo.",
+				"Cobblestone or cobbled deepslate shores up hazards.",
 			}
 			for i, hint in ipairs(hints) do
 				table.insert(form, ("label[0.4,%s;%s]"):format(3.85 + i * 0.55, F(hint)))
