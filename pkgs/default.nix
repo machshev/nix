@@ -48,6 +48,9 @@ in
       })
     .neovim;
   }
+  // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+    microscope = pkgs.callPackage ./microscope {};
+  }
   // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
     # The desktop app. Upstream publishes a Linux bundle for x86_64 only.
     haqor = inputs.haqor.packages.${system}.haqor;

@@ -1,10 +1,8 @@
-{
-  pkgs ?
-    import (builtins.getFlake (toString ../..)).inputs.nixpkgs {
-      system = builtins.currentSystem;
-      config.allowUnfree = true;
-    },
-}: let
+{pkgs ?
+  import (builtins.getFlake (toString ../..)).inputs.nixpkgs {
+    system = builtins.currentSystem;
+    config.allowUnfree = true;
+  }}: let
   driver = pkgs.stdenv.mkDerivation {
     pname = "beamng-software-vulkan-driver";
     version = "1";

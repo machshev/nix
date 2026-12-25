@@ -15,6 +15,13 @@ Run `nix run .#midtown-madness-2` on x86_64 Linux, or enable
 applications-menu entry. See [the package notes](pkgs/midtown-madness-2/README.md)
 for save locations and Wine settings.
 
+## Wi-Fi microscope
+
+`nix run .#microscope` shows the live picture from an `HD-Microscope-xxxx`
+Wi-Fi microscope. It needs NetworkManager. Wi-Fi moves to the microscope's
+network while the window is open, and is restored when it closes, so use
+Ethernet if you need internet access meanwhile.
+
 ## Haqor packages
 
 On x86_64 Linux, `nix run .#haqor` runs the desktop app from the upstream
