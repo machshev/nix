@@ -234,6 +234,17 @@
       cp ${./luanti-building-wand.png} $out/textures/building_wand_wand.png
     '';
 
+    # Hide and Seek and Capture the Flag, with a Games inventory tab; see the
+    # Lua file.
+    minigames = pkgs.runCommand "minigames" {} ''
+      mkdir $out
+      cat > $out/mod.conf <<EOF
+      name = minigames
+      depends = mcl_armor, mcl_banners, mcl_damage, mcl_inventory, mcl_item_entity, mcl_player, mcl_potions, mcl_title, playerphysics
+      EOF
+      cp ${./luanti-minigames.lua} $out/init.lua
+    '';
+
     # New biomes, blocks and items. Only affects newly generated chunks.
     everness = contentdb {
       file = "86b30e742e"; # 3.4.8
