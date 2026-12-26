@@ -1,4 +1,5 @@
--- Team games, with a base for each team.
+-- Team games, with a base for each team. Players can pick their team in the
+-- menu; the rest are put on whichever team is smaller.
 --
 -- Capture the Flag: take the other team's flag back to your own base. Players
 -- tagged on the other team's half go back to their base and lose the flag.
@@ -11,13 +12,46 @@ local TEAMS = mg.TEAMS
 
 local FREEZE = 3 -- seconds stuck at base after being tagged
 local MIN_BASE_GAP = 16 -- nodes between the bases
+local BASE_MARGIN = 10 -- nodes from a base set by hand to the arena's edge
+local MAX_RADIUS = 150 -- of an arena stretched to fit such bases
 local HILL_RADIUS = 4
 
 mg.settings.captures = {label = "Captures to win", min = 1, max = 10, step = 1, default = 3}
 mg.settings.hill_points = {label = "Seconds to win", min = 20, max = 300, step = 20, default = 60}
 
--- Sets match.bases[team] and match.spawns[team] through open.found_bases.
+-- The arena, stretched to fit the bases that were set by hand. With both set,
+-- Capture the Flag is played around the point halfway between them; in King
+-- of the Hill the middle is the hill, so it stays.
+local function fit_arena(open)
+	local center, radius = open.center, open.settings.radius
+	local red, blue = open.bases.red, open.bases.blue
+	if red and blue and open.game == "ctf" then
+		center = vector.round(vector.divide(vector.add(red, blue), 2))
+	end
+	for _, base in pairs(open.bases) do
+		radius = math.max(radius, math.ceil(math.hypot(base.x - center.x, base.z - center.z)) + BASE_MARGIN)
+	end
+	return {center = center, radius = radius}
+end
+
+-- Finds the bases, for start_teams, and sets the arena.
 local function prepare(open, done)
+	local picked, undecided = {red = 0, blue = 0}, 0
+	for _, name in ipairs(open.names) do
+		local team = open.teams[name]
+		if team then picked[team] = picked[team] + 1 else undecided = undecided + 1 end
+	end
+	for team, def in pairs(TEAMS) do
+		if picked[team] == 0 and undecided == 0 then
+			return done(nil, ("Everyone picked %s. Someone has to play for %s."):format(
+				TEAMS[def.other].title, def.title))
+		end
+	end
+
+	local arena = fit_arena(open)
+	if arena.radius > MAX_RADIUS then
+		return done(nil, "The bases are too far apart. Set them closer together, or move the arena.")
+	end
 	local wanted = {}
 	for team, side in pairs({red = -1, blue = 1}) do
 		if not open.bases[team] then
@@ -32,9 +66,8 @@ local function prepare(open, done)
 			if not base then
 				return done(nil, ("No good spot for the %s base. Stand somewhere and set it yourself."):format(team))
 			end
-			if math.hypot(base.x - open.center.x, base.z - open.center.z) > open.settings.radius - 3
-				or math.abs(base.y - open.center.y) > mg.HEIGHT - 3 then
-				return done(nil, ("The %s base is outside the arena."):format(team))
+			if math.abs(base.y - arena.center.y) > mg.HEIGHT - 3 then
+				return done(nil, ("The %s base is too far above or below the middle of the arena."):format(team))
 			end
 			bases[team] = base
 		end
@@ -42,6 +75,7 @@ local function prepare(open, done)
 			return done(nil, ("The bases must be at least %d blocks apart."):format(MIN_BASE_GAP))
 		end
 		open.found_bases = bases
+		open.arena = arena
 		done(true)
 	end)
 end
@@ -52,13 +86,30 @@ local function start_teams(players, subtitle)
 	match.bases = match.open.found_bases
 	match.spawns = {red = mg.beside(match.bases.red), blue = mg.beside(match.bases.blue)}
 	mg.shuffle(players)
-	local team = math.random(2) == 1 and "red" or "blue"
+	local teams, size = {}, {red = 0, blue = 0}
 	for _, player in ipairs(players) do
+		local name = player:get_player_name()
+		local team = match.open.teams[name]
+		if team then
+			teams[name] = team
+			size[team] = size[team] + 1
+		end
+	end
+	for _, player in ipairs(players) do
+		local name = player:get_player_name()
+		if not teams[name] then
+			local team = math.random(2) == 1 and "red" or "blue"
+			if size.red ~= size.blue then team = size.red < size.blue and "red" or "blue" end
+			teams[name] = team
+			size[team] = size[team] + 1
+		end
+	end
+	for _, player in ipairs(players) do
+		local team = teams[player:get_player_name()]
 		mg.enter(player, team, match.spawns[team])
 		mg.set_nametag(player, ("[%s] %s"):format(TEAMS[team].title, player:get_player_name()))
 		mg.wear_tunic(player, TEAMS[team].dye)
 		mg.title(player, TEAMS[team].title .. " team!", TEAMS[team].color, subtitle(team))
-		team = TEAMS[team].other
 	end
 end
 
@@ -199,6 +250,7 @@ mg.register("ctf", {
 	title = "Capture the Flag",
 	icon = "mcl_banners:banner_item_red",
 	help = "Bring their flag to your base.",
+	teams = true,
 	settings = {"radius", "captures", "time"},
 	prepare = prepare,
 	buttons = buttons,
@@ -286,6 +338,7 @@ mg.register("hill", {
 	title = "King of the Hill",
 	icon = "mcl_core:goldblock",
 	help = "Hold the middle with your team.",
+	teams = true,
 	settings = {"radius", "hill_points", "time"},
 	prepare = prepare,
 	buttons = buttons,

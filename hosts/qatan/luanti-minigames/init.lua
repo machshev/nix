@@ -23,7 +23,8 @@
 --   settings            keys of minigames.settings, defaults overrides them
 --   min_players         2 if not given
 --   prepare(open, done) optional; calls done(true) or done(nil, error) once
---                       the map is ready. May store things in open.
+--                       the map is ready. May store things in open, and set
+--                       open.arena = {center, radius} to use another arena.
 --   start(players)      calls minigames.enter for each of them
 --   step(left)          every 0.25 s, with the seconds until match.ends
 --   check()             finishes the match if it can't or needn't go on
@@ -35,6 +36,7 @@
 --   can_build(pos, name)               where participants may place blocks
 --   riding(settings)    riding things is allowed
 --   on_exit(player, part), cleanup()
+--   teams               players can pick a team in the menu (open.teams)
 --   buttons(open), on_button(player, what)   more host buttons in the menu
 
 minigames = {
@@ -454,8 +456,8 @@ function mg.begin(open, players)
 		id = open.game,
 		def = mg.games[open.game],
 		open = open,
-		center = open.center,
-		radius = open.settings.radius or 40,
+		center = open.arena and open.arena.center or open.center,
+		radius = open.arena and open.arena.radius or open.settings.radius or 40,
 		settings = table.copy(open.settings),
 		players = {},
 	}

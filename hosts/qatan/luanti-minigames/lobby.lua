@@ -1,7 +1,7 @@
 -- The open game, and the menu for it: the Games inventory tab, or /games.
 --
 -- minigames.lobby is {game, host, center, axis, settings, names, bases,
--- points, starting, ...}; games keep what the host set up in it too.
+-- points, teams, starting, ...}; games keep what the host set up in it too.
 
 local mg = minigames
 local F = minetest.formspec_escape
@@ -35,6 +35,7 @@ function actions.open(player, game)
 		names = {name},
 		bases = {},
 		points = {},
+		teams = {}, -- [name] = team, for those who picked one
 	}
 	for _, key in ipairs(def.settings) do
 		mg.lobby.settings[key] = def.defaults and def.defaults[key] or mg.settings[key].default
@@ -56,6 +57,7 @@ function actions.leave(player)
 	local name = player:get_player_name()
 	if not in_lobby(name) then return "You aren't in a game." end
 	table.remove(mg.lobby.names, table.indexof(mg.lobby.names, name))
+	mg.lobby.teams[name] = nil
 	if mg.match and mg.match.players[name] then
 		mg.exit(player)
 		mg.match.def.check()
@@ -71,6 +73,15 @@ function actions.leave(player)
 			mg.say(mg.lobby.host, "You are the host now.")
 		end
 	end
+end
+
+-- Picks a team, or "any". During a match it's for the next one.
+function actions.team(player, team)
+	local name = player:get_player_name()
+	if not in_lobby(name) then return "Join the game first." end
+	if not mg.games[mg.lobby.game].teams then return end
+	mg.lobby.teams[name] = mg.TEAMS[team] and team or nil
+	if mg.match then mg.say(name, "You'll change teams in the next match.") end
 end
 
 function actions.close(player)
@@ -224,8 +235,21 @@ local function build(player)
 
 	add("label[0.5,1.9;Players (%d)]", #open.names)
 	local names = {}
-	for i, n in ipairs(open.names) do names[i] = F(n) end
-	add("textlist[0.4,2.2;4,6;names;%s]", table.concat(names, ","))
+	for i, n in ipairs(open.names) do
+		local team = def.teams and mg.TEAMS[open.teams[n]]
+		names[i] = team and team.color .. F(n .. " - " .. team.title) or F(n)
+	end
+	add("textlist[0.4,2.2;4,%s;names;%s]", def.teams and 4.6 or 6, table.concat(names, ","))
+	if def.teams and in_lobby(name) then
+		add("label[0.5,7.1;Your team:]")
+		for i, team in ipairs({"red", "blue", "any"}) do
+			local t = mg.TEAMS[team]
+			if (open.teams[name] or "any") == team then
+				add("style[team_%s;bgcolor=%s]", team, t and t.dye or "#3a9a3a")
+			end
+			add("button[%s,7.4;1.25,0.8;team_%s;%s]", 0.4 + (i - 1) * 1.375, team, t and t.title or "Any")
+		end
+	end
 
 	for i, key in ipairs(def.settings) do
 		local y = 1.1 + i * 0.85
@@ -296,6 +320,8 @@ local function handle(player, fields)
 		local verb, what = field:match("^(%a+)_(.+)$")
 		if verb == "open" and mg.games[what] then
 			return run(player, "open", what)
+		elseif mg.lobby and verb == "team" then
+			return run(player, "team", what)
 		elseif mg.lobby and verb == "game" then
 			return run(player, "game", what)
 		elseif mg.lobby and (verb == "less" or verb == "more") then
