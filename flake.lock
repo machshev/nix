@@ -317,11 +317,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798482632,
-        "narHash": "sha256-vlCQSNV2jJzOXrEfqbYGSONrWVE35PRJpfseGifBeak=",
+        "lastModified": 1798504477,
+        "narHash": "sha256-U7zQeKJ9FepM3ILKiGfb8WScMX4i4/X7iPxUvuLBhC4=",
         "owner": "machshev",
         "repo": "haqor",
-        "rev": "9a9884061ca1288b2d8d612e0c95c970794aeb0c",
+        "rev": "db66e85e75e87c2cdef89c98ee09251dfa317f67",
         "type": "github"
       },
       "original": {
@@ -341,11 +341,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798477032,
-        "narHash": "sha256-YJpTQg6GboN8jpdJNEJunta1XoMxYe2iS17Cu3/vu5E=",
+        "lastModified": 1798495798,
+        "narHash": "sha256-zX4BaM1udxDIzi4d34d1aNAc1oLRq4/4/EUqBb9/Ja0=",
         "owner": "machshev",
         "repo": "haqor-core",
-        "rev": "99701d17a9ec9ccafe4da8102b5d71527c49997d",
+        "rev": "703f2a0f790727409e24bd99cd92922c72fddcb7",
         "type": "github"
       },
       "original": {
