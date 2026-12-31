@@ -34,9 +34,16 @@
   ];
 
   wayland.windowManager.sway = let
-    mode_system = "System: (l)ock, (e) logout, (s)uspend, (h)ibernate, (r)eboot, (S)hutdown, (R) UEFI";
+    mode_system = "System: (l)ock, (e) logout, (s)uspend, (r)eboot, (S)hutdown, (R) UEFI";
     lock = "swaylock -f -c 000000";
     mode_default = "mode \"default\"";
+
+    # Geometry of the focused window for grim. A script, as the nested quotes
+    # don't survive both Nix and sway's own command parsing.
+    focusedRect = pkgs.writeShellScript "sway-focused-rect" ''
+      ${pkgs.sway}/bin/swaymsg -t get_tree | ${pkgs.jq}/bin/jq -j \
+        '.. | select(.type?) | select(.focused).rect | "\(.x),\(.y) \(.width)x\(.height)"'
+    '';
   in {
     enable = true;
     config = rec {
@@ -58,7 +65,7 @@
 
       keybindings = lib.mkOptionDefault {
         "${modifier}+n" = "exec firefox";
-        "${modifier}+t" = "exec cosmic-term";
+        "${modifier}+t" = "exec alacritty";
         "${modifier}+x" = "exec 'wofi --modi drun,run --show drun'";
         "${modifier}+h" = "exec haqor";
 
@@ -87,12 +94,12 @@
 
         ## Screenshots
         "Ctrl+Print" = "exec grim $(xdg-user-dir PICTURES)/$(date +'%s_screenshot.png')";
-        "Ctrl+${modifier}+Print" = "exec grim -g \"$(swaymsg -t get_tree | jq -j '.. | select(.type?) | select(.focused).rect | \"\(.x),\(.y) \(.width)x\(.height)\"')\" $(xdg-user-dir PICTURES)/$(date +'%s_screenshot.png')";
+        "Ctrl+${modifier}+Print" = "exec grim -g \"$(${focusedRect})\" $(xdg-user-dir PICTURES)/$(date +'%s_screenshot.png')";
         "Ctrl+Shift+Print" = "exec grim -g \"$(slurp)\" $(xdg-user-dir PICTURES)/$(date +'%s_screenshot.png')";
 
         ## Clipboard Screenshots
         "Print" = "exec grim - | wl-copy";
-        "${modifier}+Print" = "exec grim -g \"$(swaymsg -t get_tree | jq -j '.. | select(.type?) | select(.focused).rect | \"\(.x),\(.y) \(.width)x\(.height)\"')\" - | wl-copy";
+        "${modifier}+Print" = "exec grim -g \"$(${focusedRect})\" - | wl-copy";
         "Shift+Print" = "exec grim -g \"$(slurp)\" - | wl-copy";
 
         # Suspend
@@ -105,7 +112,6 @@
           l = "exec ${lock}, ${mode_default}";
           e = "exit";
           s = "exec --no-startup-id systemctl suspend, ${mode_default}";
-          h = "exec --no-startup-id systemctl hibernate, ${mode_default}";
           r = "exec --no-startup-id systemctl reboot, ${mode_default}";
           "Shift+s" = "exec --no-startup-id systemctl poweroff -i, ${mode_default}";
           "Shift+r" = "exec --no-startup-id systemctl reboot --firmware-setup, ${mode_default}";

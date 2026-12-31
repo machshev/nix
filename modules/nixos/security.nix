@@ -23,12 +23,15 @@ with lib; {
 
       services.fprintd.enable = true;
 
-      security.pam.services.swaylock = {
-        text = ''
-          auth include login
-        '';
-        fprintAuth = true;
-      };
+      # swaylock only starts PAM once Enter is pressed: a correct password
+      # unlocks at once, an empty one falls through to the fingerprint reader.
+      # `login` stays last as it carries the faillock rules on some hosts, and
+      # ends the stack on failure. fprintAuth has no effect alongside `text`.
+      security.pam.services.swaylock.text = ''
+        auth sufficient ${config.security.pam.package}/lib/security/pam_unix.so nodelay
+        auth sufficient ${config.services.fprintd.package}/lib/security/pam_fprintd.so max-tries=1 timeout=10
+        auth include login
+      '';
 
       environment.systemPackages = with pkgs; [
         polkit

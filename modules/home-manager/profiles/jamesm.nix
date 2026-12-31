@@ -6,6 +6,7 @@
     ../dev.nix
     ../dictation.nix
     ../fish.nix
+    ../idle-lock.nix
     ../internet.nix
     #./office.nix
     ../starship
