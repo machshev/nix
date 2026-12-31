@@ -16,7 +16,6 @@
     jq
     ripgrep
     yq-go
-    fclones
     xan
     xcp
     xh
