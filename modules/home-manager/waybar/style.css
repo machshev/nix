@@ -13,7 +13,7 @@ window#waybar {
 }
 
 tooltip {
-    background: rgba(43, 48, 59, 0.5);
+    background: #2b303b;
     border: 1px solid rgba(100, 114, 125, 0.5);
 }
 
@@ -34,7 +34,7 @@ tooltip label {
 }
 
 #mode,
-#clock,
+#custom-clock,
 #battery {
     padding: 0 10px;
 }
@@ -44,7 +44,7 @@ tooltip label {
     border-bottom: 3px solid white;
 }
 
-#clock {
+#custom-clock {
     background-color: #64727D;
 }
 

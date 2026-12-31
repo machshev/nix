@@ -86,7 +86,7 @@ in {
         "backlight"
         "niri/language"
         "battery"
-        "clock"
+        "custom/clock"
         "tray"
       ];
       "niri/workspaces" = {
@@ -128,25 +128,7 @@ in {
         icon-size = "21";
         spacing = "10";
       };
-      clock = {
-        format = "{:%H:%M}";
-        format-alt = "{:%Y-%m-%d}";
-        tooltip-format = "<big>{:%B %Y}</big>\n<tt><small>{calendar}</small></tt>";
-        calendar = {
-          mode = "year";
-          mode-mon-col = 3;
-          weeks-pos = "right";
-          on-scroll = 1;
-          first-day-of-week = 0;
-          format = {
-            months = "<span color='#ffead3'><b>{}</b></span>";
-            days = "<span color='#ecc6d9'><b>{}</b></span>";
-            weeks = "<span color='#99ffdd'><b>W{}</b></span>";
-            weekdays = "<span color='#ffcc66'><b>{}</b></span>";
-            today = "<span color='#ff6699'><b><u>{}</u></b></span>";
-          };
-        };
-      };
+      "custom/clock" = import ./waybar/clock.nix {inherit pkgs;};
       cpu = {
         format = "{usage}%";
         tooltip = false;
