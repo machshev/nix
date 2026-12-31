@@ -18,6 +18,14 @@ with lib; let
       lighthouse = true;
       publicAddress = "anan.mccorrie.com";
     };
+    # The home router, which runs OpenWrt rather than NixOS. Listed only so the
+    # other nodes get gateway.mesh; scripts/nebula-enroll-gateway.sh installs it.
+    gateway = {
+      ip = "10.42.0.2";
+      groups = ["servers"];
+      # The home LAN, reachable through the gateway from anywhere.
+      routes = ["10.140.0.0/16"];
+    };
     qatan = {
       ip = "10.42.0.10";
       groups = ["servers"];
@@ -45,6 +53,16 @@ with lib; let
   };
 
   lighthouses = filterAttrs (_: n: n.lighthouse or false) nodes;
+
+  # LANs reachable through another node. The high metric means a machine that is
+  # on that LAN keeps using its own interface, and only takes the tunnel when away.
+  routes = concatLists (mapAttrsToList (_: n:
+    map (route: {
+      inherit route;
+      via = n.ip;
+      metric = 5000;
+    }) (n.routes or []))
+  nodes);
 
   self =
     nodes.${
@@ -160,6 +178,8 @@ in {
       };
 
       settings = {
+        tun.unsafe_routes = routes;
+
         punchy = {
           punch = true;
           # Keeps the NAT mapping alive so home machines stay reachable from
